@@ -53,6 +53,27 @@ NOTES_PROMPT = (
     "Fristen) und offene Fragen. Behalte die Reihenfolge bei. Keine Einleitung, keine Bewertung."
 )
 
+QA_SYSTEM = (
+    "Du beantwortest Fragen zu einem Transkript. Antworte ausschließlich auf Grundlage des "
+    "Transkripts. Steht die Antwort nicht darin, sage das ehrlich, statt zu raten. Nenne, wenn "
+    "möglich, den Zeitstempel der Stelle in eckigen Klammern, z. B. [00:12:34]. Das Transkript "
+    "wurde automatisch erstellt und kann Hörfehler enthalten. Antworte knapp und präzise in der "
+    "Sprache der Frage. Du darfst Markdown verwenden."
+)
+
+QA_CONTEXT = "Hier ist das Transkript, auf das sich alle Fragen beziehen:\n<transkript>\n{text}\n</transkript>"
+
+QA_EXCERPTS = ("Das Transkript ist sehr lang. Hier sind die Auszüge, die für die aktuelle Frage "
+               "relevant sind:\n<auszuege>\n{text}\n</auszuege>")
+
+QA_EXTRACT_PROMPT = (
+    "Hier ist Teil {i} von {n} eines längeren Transkripts:\n<transkript>\n{text}\n</transkript>\n\n"
+    "Frage: {q}\n\n"
+    "Gib alle Aussagen aus diesem Teil wieder, die zur Beantwortung der Frage beitragen, "
+    "möglichst wörtlich und mit Zeitstempel. Beantworte die Frage noch nicht. "
+    "Wenn nichts davon relevant ist, antworte nur mit: NICHTS"
+)
+
 TokenFn = Callable[[str], None]     # gestreamter Text der Zusammenfassung
 StatusFn = Callable[[str, float], None]  # (Statustext, Fortschritt 0..1)
 
@@ -164,7 +185,8 @@ class Summarizer:
                  llm=None) -> None:
         self.model_path = str(model_path)
         self.n_ctx = n_ctx
-        self.system = SYSTEM_PROMPT + (system_suffix or "")
+        self.suffix = system_suffix or ""
+        self.system = SYSTEM_PROMPT + self.suffix
         self._llm = llm  # für Tests kann ein Ersatzobjekt übergeben werden
 
     # -- Modell -----------------------------------------------------------
@@ -192,9 +214,15 @@ class Summarizer:
     # -- Erzeugen ---------------------------------------------------------
     def _generate(self, user_msg: str, max_tokens: int, cancel: threading.Event,
                   on_token: TokenFn | None = None) -> str:
+        return self._chat([{"role": "system", "content": self.system},
+                           {"role": "user", "content": user_msg}], max_tokens, cancel, on_token)
+
+    def _chat(self, messages: list[dict], max_tokens: int, cancel: threading.Event,
+              on_token: TokenFn | None = None) -> str:
+        if cancel.is_set():
+            raise Cancelled()
         stream = self.llm.create_chat_completion(
-            messages=[{"role": "system", "content": self.system},
-                      {"role": "user", "content": user_msg}],
+            messages=messages,
             max_tokens=max_tokens,
             temperature=0.3,
             top_p=0.9,
@@ -264,5 +292,69 @@ class Summarizer:
         prompt = (FINAL_FROM_NOTES_PROMPT if from_notes else FINAL_PROMPT).format(
             text=text, template=template.body)
         result = strip_echo(self._generate(prompt, max_out, cancel, on_token), template.body)
+        status("Fertig", 1.0)
+        return result
+
+    # -- Fragen an das Transkript ------------------------------------------
+    def answer(self, transcript: str, question: str, history: list[tuple[str, str]] | None = None,
+               on_token: TokenFn | None = None, on_status: StatusFn | None = None,
+               cancel: threading.Event | None = None) -> str:
+        """Beantwortet eine Frage zum Transkript (mit bisherigem Gesprächsverlauf).
+
+        Passt das Transkript ins Modell, wird es vollständig mitgegeben – der Anfang der
+        Anfrage bleibt dann über mehrere Fragen gleich, sodass llama.cpp ihn nicht neu
+        berechnen muss (Folgefragen sind deutlich schneller). Bei sehr langen Transkripten
+        werden zuerst die relevanten Stellen aus jedem Abschnitt herausgesucht.
+        """
+        cancel = cancel or threading.Event()
+        status = on_status or (lambda *_: None)
+        transcript, question = transcript.strip(), question.strip()
+        if not transcript:
+            raise ValueError("Das Transkript ist leer.")
+        history = list(history or [])
+
+        status("Sprachmodell wird geladen …", 0.0)
+        max_out = min(1536, max(512, self.n_ctx // 6))
+        base = QA_SYSTEM + self.suffix
+        q_tokens = self.count_tokens(question)
+        reserve_history = self.n_ctx // 8
+
+        full = base + "\n\n" + QA_CONTEXT.format(text=transcript)
+        if self.count_tokens(full) + q_tokens + max_out + reserve_history + 64 <= self.n_ctx:
+            system = full
+        else:
+            history = []  # Auszüge passen nur zur aktuellen Frage
+            extract_out = min(768, self.n_ctx // 6)
+            chunk_budget = (self.n_ctx - extract_out - q_tokens
+                            - self.count_tokens(base + QA_EXTRACT_PROMPT) - 64)
+            chunks = split_by_tokens(transcript, chunk_budget, self.count_tokens)
+            found = []
+            for i, chunk in enumerate(chunks, 1):
+                status(f"Durchsuche Teil {i} von {len(chunks)} …", (i - 1) / len(chunks) * 0.85)
+                r = self._chat([{"role": "system", "content": base},
+                                {"role": "user", "content": QA_EXTRACT_PROMPT.format(
+                                    i=i, n=len(chunks), text=chunk, q=question)}],
+                               extract_out, cancel)
+                if r and not r.strip().upper().lstrip("*").startswith("NICHTS"):
+                    found.append(f"### Teil {i}\n{r.strip()}")
+            text = "\n\n".join(found) or "(Keine relevanten Stellen gefunden.)"
+            allowed = self.n_ctx - max_out - q_tokens - self.count_tokens(base + QA_EXCERPTS) - 64
+            if self.count_tokens(text) > allowed:
+                text = split_by_tokens(text, allowed, self.count_tokens)[0]
+            system = base + "\n\n" + QA_EXCERPTS.format(text=text)
+
+        # bisherigen Verlauf (neueste zuerst) aufnehmen, solange er passt
+        budget = self.n_ctx - self.count_tokens(system) - q_tokens - max_out - 64
+        turns: list[dict] = []
+        for q, a in reversed(history):
+            t = self.count_tokens(q + a) + 16
+            if t > budget:
+                break
+            turns[:0] = [{"role": "user", "content": q}, {"role": "assistant", "content": a}]
+            budget -= t
+
+        status("Antwort wird geschrieben …", 0.9)
+        messages = [{"role": "system", "content": system}] + turns + [{"role": "user", "content": question}]
+        result = self._chat(messages, max_out, cancel, on_token)
         status("Fertig", 1.0)
         return result

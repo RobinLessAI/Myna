@@ -12,6 +12,8 @@
 | [PyAV](https://github.com/PyAV-Org/PyAV) / FFmpeg | Audio-/Video-Dekodierung | BSD-3 / LGPL v2.1+ |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Laufzeit für Silero VAD | MIT |
 | [python-docx](https://github.com/python-openxml/python-docx) | Word-Export | MIT |
+| [SoundCard](https://github.com/bastibe/SoundCard) | Audioaufnahme (Mikrofon, Computer-Ton) | BSD-3 |
+| [NumPy](https://numpy.org) | Audio-Verarbeitung | BSD-3 |
 | [psutil](https://github.com/giampaolo/psutil) | Hardware-Erkennung | BSD-3 |
 | [platformdirs](https://github.com/platformdirs/platformdirs) | Ordnerpfade | MIT |
 | [Requests](https://github.com/psf/requests) | Modell-Download | Apache 2.0 |

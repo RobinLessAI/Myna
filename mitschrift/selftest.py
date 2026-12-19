@@ -78,7 +78,34 @@ def run(out_file: str = "selbsttest.txt") -> bool:
         from . import models
         return ", ".join(p.key for p in models.list_profiles())
 
+    def audio_rec():
+        import sys
+
+        try:
+            import soundcard  # noqa: F401  (Geräte gibt es auf Build-Servern meist nicht)
+        except AssertionError:
+            if sys.platform.startswith("linux"):
+                return "übersprungen (kein PulseAudio-Server – Linux ist keine Zielplattform)"
+            raise
+
+        from . import recorder
+        if sys.platform == "darwin":
+            helper = recorder.systemaudio_helper()
+            assert helper is not None, "Hilfsprogramm mitschrift-systemaudio fehlt im Paket"
+            return f"soundcard, Mac-Hilfsprogramm: {helper.name}"
+        return "soundcard"
+
+    def m4a():
+        from . import recorder
+        p = tmp / "aufnahme.wav"
+        _make_wav(p)
+        out = recorder.compress(p)
+        assert out.suffix == ".m4a", out
+        return f"{out.stat().st_size} Bytes"
+
     check("Audio-Dekodierung (PyAV)", audio)
+    check("Audioaufnahme", audio_rec)
+    check("Aufnahme komprimieren (M4A)", m4a)
     check("Sprach-Erkennung (VAD/onnxruntime)", vad)
     check("Transkriptions-Laufzeit", ct2)
     check("Sprachmodell-Laufzeit", llama)

@@ -6,6 +6,8 @@ Für Windows und macOS (Apple-Chip).
 - **Transkription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (Whisper Large v3 Turbo / Small)
 - **Zusammenfassung:** [llama.cpp](https://github.com/ggml-org/llama.cpp) mit Qwen3-Modellen (Apache 2.0)
 - **Oberfläche:** Qt for Python (PySide6)
+- **Aufnahme:** Mikrofon + Computer-Ton (Windows: WASAPI-Loopback, Mac: ScreenCaptureKit-Hilfsprogramm)
+- **Freier Prompt** und **Fragen an das Transkript** (Chat, lokal)
 - **Export:** Word, PDF, Markdown, Text
 
 Die Anleitung für Nutzer steht in [docs/ANLEITUNG.md](docs/ANLEITUNG.md).
@@ -72,7 +74,9 @@ dist/Mitschrift/Mitschrift --selbsttest && cat selbsttest.txt
 | `mitschrift/hardware.py` | Hardware-Erkennung und Profilvorschlag |
 | `mitschrift/models.py` | Modellkatalog und einmaliger Download (einziger Internetzugriff) |
 | `mitschrift/transcriber.py` | Transkription (faster-whisper) |
-| `mitschrift/summarizer.py` | Zusammenfassung nach Vorlage, mit Aufteilung langer Transkripte |
+| `mitschrift/summarizer.py` | Zusammenfassung nach Vorlage/freiem Prompt und Fragen an das Transkript, mit Aufteilung langer Transkripte |
+| `mitschrift/recorder.py` | Aufnahme Mikrofon + Computer-Ton, Mischung, Komprimierung (M4A) |
+| `packaging/macos/systemaudio/` | Swift-Hilfsprogramm für Computer-Ton auf dem Mac (wird im Workflow kompiliert) |
 | `mitschrift/templates.py` | Vorlagen laden/speichern |
 | `mitschrift/exporter.py` | Export als Word/PDF/Markdown/Text |
 | `mitschrift/gui/` | Oberfläche |

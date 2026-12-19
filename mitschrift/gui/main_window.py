@@ -6,14 +6,20 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QUrl
 from PySide6.QtGui import QAction, QDesktopServices, QGuiApplication
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QFileDialog, QFrame, QHBoxLayout,
-                               QLabel, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
+                               QInputDialog, QLabel, QMainWindow, QMessageBox, QPlainTextEdit, QProgressBar,
                                QPushButton, QTabWidget, QTextEdit, QVBoxLayout, QWidget)
 
 from .. import config, exporter, models, templates
+from ..templates import Template
 from ..transcriber import Transcript
+from .chat_tab import ChatTab
+from .record_panel import RecordPanel
 from .setup_dialog import SetupDialog
 from .template_editor import TemplateEditor
-from .workers import PipelineWorker
+from .workers import AskWorker, PipelineWorker
+
+CUSTOM = "__eigene_anweisung__"
+LLM_IDLE_MS = 10 * 60 * 1000  # Sprachmodell nach 10 Min. ohne Nutzung aus dem Speicher nehmen
 
 MEDIA_EXT = ("mp3", "wav", "m4a", "mp4", "mov", "mkv", "webm", "ogg", "opus", "flac",
              "aac", "wma", "aiff", "aif", "m4v", "avi", "3gp", "amr")
@@ -81,7 +87,11 @@ class MainWindow(QMainWindow):
         self.audio_path: str | None = None
         self.transcript: Transcript | None = None
         self.summary_md = ""
-        self.worker: PipelineWorker | None = None
+        self.worker: PipelineWorker | AskWorker | None = None
+        self._summ = None          # geladenes Sprachmodell (wird zwischen Aufgaben weiterverwendet)
+        self._summ_key = None
+        self._idle_timer = QTimer(self, singleShot=True, interval=LLM_IDLE_MS)
+        self._idle_timer.timeout.connect(self.release_llm)
         self._render_timer = QTimer(self, singleShot=True, interval=150)
         self._render_timer.timeout.connect(self._render_summary)
 
@@ -130,8 +140,14 @@ class MainWindow(QMainWindow):
         lay = QVBoxLayout(central)
         lay.setContentsMargins(16, 12, 16, 12)
 
+        top = QHBoxLayout()
         self.drop = DropZone(self._choose_file)
-        lay.addWidget(self.drop)
+        top.addWidget(self.drop, 3)
+        self.rec_panel = RecordPanel(self.settings)
+        self.rec_panel.started.connect(lambda: self._set_busy(bool(self.worker)))
+        self.rec_panel.finished.connect(self._on_recording_saved)
+        top.addWidget(self.rec_panel, 2)
+        lay.addLayout(top)
 
         opts = QHBoxLayout()
         opts.addWidget(QLabel("Sprache der Aufnahme:"))
@@ -155,6 +171,29 @@ class MainWindow(QMainWindow):
         self.template_desc.setStyleSheet("color:#666")
         self.template_box.currentIndexChanged.connect(self._on_template_changed)
         lay.addWidget(self.template_desc)
+
+        # Freier Prompt ("Eigene Anweisung")
+        self.custom_panel = QFrame()
+        cl = QVBoxLayout(self.custom_panel)
+        cl.setContentsMargins(0, 0, 0, 0)
+        self.custom_edit = QPlainTextEdit()
+        self.custom_edit.setPlaceholderText(
+            "Schreibe hier, was das Sprachmodell mit dem Transkript machen soll, z. B.:\n"
+            "„Schreibe aus dem Gespräch einen LinkedIn-Beitrag mit höchstens 150 Wörtern.“\n"
+            "„Liste alle Einwände des Kunden auf und formuliere zu jedem eine Antwort.“")
+        self.custom_edit.setPlainText(self.settings.get("custom_prompt", ""))
+        self.custom_edit.setFixedHeight(90)
+        cl.addWidget(self.custom_edit)
+        crow = QHBoxLayout()
+        chint = QLabel("Die Anweisung gilt für „Transkribieren und zusammenfassen“ und „Neu zusammenfassen“.")
+        chint.setStyleSheet("color:#666")
+        crow.addWidget(chint, 1)
+        save_tpl = QPushButton("Als Vorlage speichern …")
+        save_tpl.clicked.connect(self._save_custom_as_template)
+        crow.addWidget(save_tpl)
+        cl.addLayout(crow)
+        self.custom_panel.hide()
+        lay.addWidget(self.custom_panel)
 
         actions = QHBoxLayout()
         self.start_btn = QPushButton("▶  Transkribieren und zusammenfassen")
@@ -215,6 +254,10 @@ class MainWindow(QMainWindow):
         row.addWidget(self._btn("Speichern …", lambda: self._export("summary")))
         sl.addLayout(row)
         self.tabs.addTab(su_page, "Zusammenfassung")
+        # Fragen an das Transkript
+        self.chat = ChatTab()
+        self.chat.ask.connect(self._ask)
+        self.tabs.addTab(self.chat, "Fragen")
         lay.addWidget(self.tabs, 1)
 
         self.profile_label = QLabel()
@@ -234,6 +277,8 @@ class MainWindow(QMainWindow):
         self.template_box.clear()
         for t in templates.load_all():
             self.template_box.addItem(t.name, t)
+        self.template_box.insertSeparator(self.template_box.count())
+        self.template_box.addItem("✏️ Eigene Anweisung (freier Prompt) …", CUSTOM)
         self.template_box.blockSignals(False)
         i = self.template_box.findText(select) if select else -1
         self.template_box.setCurrentIndex(max(0, i))
@@ -241,7 +286,40 @@ class MainWindow(QMainWindow):
 
     def _on_template_changed(self, *_):
         t = self.template_box.currentData()
-        self.template_desc.setText(t.description if t else "")
+        custom = t == CUSTOM
+        self.custom_panel.setVisible(custom)
+        self.template_desc.setVisible(not custom)
+        self.template_desc.setText(t.description if isinstance(t, Template) else "")
+        if custom:
+            self.custom_edit.setFocus()
+
+    def _current_template(self) -> Template | None:
+        t = self.template_box.currentData()
+        if t == CUSTOM:
+            text = self.custom_edit.toPlainText().strip()
+            return Template("Eigene Anweisung", "", text) if text else None
+        return t if isinstance(t, Template) else None
+
+    def _template_label(self) -> str:
+        return "Ergebnis" if self.template_box.currentData() == CUSTOM else self.template_box.currentText()
+
+    def _save_custom_as_template(self) -> None:
+        text = self.custom_edit.toPlainText().strip()
+        if not text:
+            QMessageBox.information(self, config.APP_NAME, "Bitte zuerst eine Anweisung eingeben.")
+            return
+        name, ok = QInputDialog.getText(self, "Als Vorlage speichern", "Name der Vorlage:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        existing = {t.name for t in templates.load_all()}
+        if name in existing and QMessageBox.question(
+                self, "Vorlage ersetzen?", f"Eine Vorlage „{name}“ gibt es schon. Ersetzen?") != QMessageBox.Yes:
+            return
+        old = next((t for t in templates.load_all() if t.name == name), None)
+        templates.save(Template(name, "Eigene Anweisung", text, old.path if old else None))
+        self._load_templates(name)
+        self.statusBar().showMessage(f"Vorlage „{name}“ gespeichert.", 4000)
 
     def _edit_templates(self) -> None:
         current = self.template_box.currentText()
@@ -273,6 +351,7 @@ class MainWindow(QMainWindow):
         if path:
             self.transcript = None
             self.tr_edit.setPlainText(Path(path).read_text(encoding="utf-8", errors="replace"))
+            self.chat.clear()
             self.tabs.setCurrentIndex(0)
             self.status.setText("Transkript geladen. Wähle eine Vorlage und klicke auf „Neu zusammenfassen“.")
 
@@ -302,6 +381,7 @@ class MainWindow(QMainWindow):
     def _change_profile(self) -> bool:
         if self.worker:
             return False
+        self.release_llm()
         dlg = SetupDialog(self.settings.get("profile"), self)
         if dlg.exec() and dlg.selected_profile:
             self.settings["profile"] = dlg.selected_profile
@@ -326,9 +406,11 @@ class MainWindow(QMainWindow):
         if not self.ensure_setup():
             return
         profile = self.current_profile()
-        template = self.template_box.currentData() if summarize else None
+        template = self._current_template() if summarize else None
         if summarize and template is None:
-            QMessageBox.warning(self, config.APP_NAME, "Bitte zuerst eine Vorlage anlegen.")
+            msg = ("Bitte zuerst eine eigene Anweisung eingeben." if self.template_box.currentData() == CUSTOM
+                   else "Bitte zuerst eine Vorlage anlegen.")
+            QMessageBox.warning(self, config.APP_NAME, msg)
             return
 
         self.settings.update(language=self.lang.currentData(), template=self.template_box.currentText(),
@@ -336,8 +418,10 @@ class MainWindow(QMainWindow):
         config.save_settings(self.settings)
 
         if transcribe:
+            self.release_llm()  # Arbeitsspeicher für die Transkription freimachen
             self.transcript = None
             self.tr_edit.clear()
+            self.chat.clear()
             self.tabs.setCurrentIndex(0)
         if summarize:
             self.summary_md = ""
@@ -348,7 +432,8 @@ class MainWindow(QMainWindow):
             audio_path=self.audio_path if transcribe else None,
             transcript_text=None if transcribe else self.tr_edit.toPlainText(),
             template=template, language=self.lang.currentData(),
-            timestamps=self.ts_check.isChecked(), parent=self)
+            timestamps=self.ts_check.isChecked(),
+            summarizer=self.get_summarizer() if summarize else None, parent=self)
         w = self.worker
         w.status.connect(self.status.setText)
         w.progress.connect(lambda p: self.bar.setValue(int(p * 1000)))
@@ -401,6 +486,8 @@ class MainWindow(QMainWindow):
     def _on_finished(self) -> None:
         self.worker = None
         self._set_busy(False)
+        if self._summ is not None:
+            self._idle_timer.start()
 
     def _cancel(self) -> None:
         if self.worker:
@@ -408,12 +495,68 @@ class MainWindow(QMainWindow):
             self.worker.cancel()
 
     def _set_busy(self, busy: bool) -> None:
+        recording = self.rec_panel.recording
         for b in (self.start_btn, self.only_tr_btn, self.resum_btn, self.drop,
                   self.lang, self.template_box):
-            b.setEnabled(not busy)
+            b.setEnabled(not busy and not recording)
+        self.rec_panel.btn.setEnabled(recording or not busy)
+        self.chat.set_busy(busy or recording)
         self.cancel_btn.setEnabled(busy)
         if not busy and self.bar.value() < 1000:
             self.bar.setValue(0)
+
+    # ------------------------------------------------------- Sprachmodell
+    def get_summarizer(self):
+        """Gibt das (wiederverwendete) Sprachmodell für das aktuelle Profil zurück.
+
+        Das Laden selbst passiert erst im Hintergrund-Thread bei der ersten Nutzung.
+        """
+        from ..summarizer import Summarizer
+
+        p = self.current_profile()
+        key = (p.key, p.llm["file"], p.n_ctx)
+        if self._summ is None or self._summ_key != key:
+            self.release_llm()
+            self._summ = Summarizer(models.llm_path(p.llm), p.n_ctx, p.llm.get("system_suffix", ""))
+            self._summ_key = key
+        self._idle_timer.stop()
+        return self._summ
+
+    def release_llm(self) -> None:
+        if self._summ is not None and not self.worker:
+            self._summ.unload()
+            self._summ = None
+            self._summ_key = None
+
+    # ------------------------------------------------------------ Aufnahme
+    def _on_recording_saved(self, path: str) -> None:
+        self._choose_file(path)
+        self.status.setText(f"Aufnahme gespeichert: {Path(path).name}")
+        self._set_busy(bool(self.worker))
+        if self.rec_panel.auto.isChecked() and not self.worker:
+            self._run(transcribe=True, summarize=True)
+
+    # -------------------------------------------------------------- Fragen
+    def _ask(self, question: str, history) -> None:
+        text = self.tr_edit.toPlainText().strip()
+        if not text:
+            self.chat.on_aborted("Es gibt noch kein Transkript. Bitte zuerst eine Datei transkribieren.")
+            return
+        if self.worker or not self.ensure_setup():
+            self.chat.on_aborted("Nicht möglich, solange eine andere Verarbeitung läuft.")
+            return
+        self.worker = AskWorker(self.get_summarizer(), text, question, history, self)
+        w = self.worker
+        w.status.connect(self.status.setText)
+        w.token.connect(self.chat.on_token)
+        w.answer_ready.connect(self.chat.on_answer)
+        w.failed.connect(lambda m: (self.chat.on_aborted("Fehler"), self._on_failed(m)))
+        w.cancelled.connect(lambda: (self.chat.on_aborted(), self.status.setText("Abgebrochen.")))
+        w.finished.connect(self._on_finished)
+        self.bar.setRange(0, 0)  # unbestimmter Fortschritt
+        w.finished.connect(lambda: self.bar.setRange(0, 1000))
+        self._set_busy(True)
+        w.start()
 
     # -------------------------------------------------------------- Export
     def _summary_markdown(self) -> str:
@@ -429,7 +572,7 @@ class MainWindow(QMainWindow):
         if what == "transcript":
             content, label = self.tr_edit.toPlainText(), "Transkript"
         else:
-            content, label = self._summary_markdown(), self.template_box.currentText() or "Zusammenfassung"
+            content, label = self._summary_markdown(), self._template_label() or "Zusammenfassung"
         if not content.strip():
             QMessageBox.information(self, config.APP_NAME, f"Es gibt noch nichts zu speichern.")
             return
@@ -464,6 +607,12 @@ class MainWindow(QMainWindow):
             f"<p>Vorlagen: {config.templates_dir()}<br>Modelle: {config.models_dir()}</p>")
 
     def closeEvent(self, e) -> None:  # noqa: N802
+        if self.rec_panel.recording:
+            if QMessageBox.question(self, config.APP_NAME,
+                                    "Es läuft noch eine Aufnahme. Aufnahme speichern und beenden?") != QMessageBox.Yes:
+                e.ignore()
+                return
+            self.rec_panel.shutdown()
         if self.worker:
             if QMessageBox.question(self, config.APP_NAME,
                                     "Es läuft noch eine Verarbeitung. Wirklich beenden?") != QMessageBox.Yes:
@@ -472,6 +621,8 @@ class MainWindow(QMainWindow):
             self.worker.cancel()
             self.worker.wait(10000)
         self.settings.update(language=self.lang.currentData(), template=self.template_box.currentText(),
-                             timestamps=self.ts_check.isChecked())
+                             timestamps=self.ts_check.isChecked(),
+                             custom_prompt=self.custom_edit.toPlainText(),
+                             auto_after_recording=self.rec_panel.auto.isChecked())
         config.save_settings(self.settings)
         super().closeEvent(e)

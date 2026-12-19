@@ -26,7 +26,7 @@ jobs:
         with:
           python-version: ${{ env.PYTHON_VERSION }}
       - run: sudo apt-get update && sudo apt-get install -y libegl1 libgl1 libxkbcommon0 libfontconfig1 libdbus-1-3
-      - run: pip install PySide6 python-docx psutil platformdirs requests pytest
+      - run: pip install PySide6 python-docx psutil platformdirs requests pytest numpy soundcard
       - run: python -m pytest -q tests
         env:
           QT_QPA_PLATFORM: offscreen
@@ -74,6 +74,13 @@ jobs:
 
       - name: Weitere Abhängigkeiten
         run: pip install -r requirements.txt pyinstaller pillow
+
+      - name: Hilfsprogramm für Computer-Audio bauen (Mac)
+        if: runner.os == 'macOS'
+        run: |
+          mkdir -p build
+          swiftc -O -target arm64-apple-macos13.0 -o build/mitschrift-systemaudio packaging/macos/systemaudio/main.swift
+          file build/mitschrift-systemaudio
 
       - name: Programm bauen (PyInstaller)
         run: pyinstaller packaging/mitschrift.spec --noconfirm

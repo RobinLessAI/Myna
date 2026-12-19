@@ -15,11 +15,17 @@ datas = [
 ]
 binaries = []
 hiddenimports = []
-for pkg in ("faster_whisper", "ctranslate2", "llama_cpp", "av", "onnxruntime", "tokenizers", "docx"):
+for pkg in ("faster_whisper", "ctranslate2", "llama_cpp", "av", "onnxruntime", "tokenizers", "docx",
+            "soundcard"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hiddenimports += h
+
+# macOS: Hilfsprogramm für Computer-Audio (wird im Workflow mit swiftc gebaut)
+helper = ROOT / "build" / "mitschrift-systemaudio"
+if sys.platform == "darwin" and helper.exists():
+    binaries.append((str(helper), "."))
 
 a = Analysis(
     [str(ROOT / "run.py")],
@@ -58,6 +64,10 @@ if sys.platform == "darwin":
             "CFBundleShortVersionString": "1.0.0",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
+            "NSMicrophoneUsageDescription":
+                "Mitschrift nimmt über das Mikrofon Besprechungen auf, um sie lokal zu transkribieren.",
+            "NSScreenCaptureUsageDescription":
+                "Mitschrift nimmt den Computer-Ton (z. B. Online-Meetings) auf, um ihn lokal zu transkribieren.",
             "CFBundleDocumentTypes": [{
                 "CFBundleTypeName": "Audio/Video",
                 "CFBundleTypeRole": "Viewer",

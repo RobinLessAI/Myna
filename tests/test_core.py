@@ -230,3 +230,65 @@ def test_strip_echo():
     body = "Fasse den Inhalt kurz zusammen:\n\n## In einem Satz\nKernaussage."
     assert strip_echo("Fasse den Inhalt kurz zusammen:\n\n## In einem Satz\nX", body) == "## In einem Satz\nX"
     assert strip_echo("Ein eigener Satz.\n## A", body) == "Ein eigener Satz.\n## A"
+
+
+# ------------------------------------------------------------ Fragen (Q&A)
+def test_answer_short_includes_transcript_and_history():
+    from mitschrift.summarizer import Summarizer
+
+    llm = FakeLLM()
+    captured = {}
+    orig = llm.create_chat_completion
+
+    def spy(messages, **kw):
+        captured["messages"] = messages
+        return orig(messages, **kw)
+
+    llm.create_chat_completion = spy
+    out = Summarizer("x", n_ctx=8192, llm=llm).answer(
+        "[00:00:01] Anna übernimmt das Angebot.", "Und bis wann?",
+        history=[("Wer macht das Angebot?", "Anna.")])
+    msgs = captured["messages"]
+    assert "Anna übernimmt das Angebot" in msgs[0]["content"]
+    assert [m["role"] for m in msgs] == ["system", "user", "assistant", "user"]
+    assert msgs[-1]["content"] == "Und bis wann?" and out
+
+
+def test_answer_long_transcript_extracts_per_chunk():
+    from mitschrift.summarizer import Summarizer
+
+    llm = FakeLLM()
+    long_text = "\n".join(f"[00:{i // 60:02d}:{i % 60:02d}] " + "wort " * 40 for i in range(400))
+    statuses = []
+    Summarizer("x", n_ctx=4096, llm=llm).answer(long_text, "Was wurde entschieden?",
+                                                on_status=lambda s, p: statuses.append(s))
+    assert any("Durchsuche Teil 1 von" in s for s in statuses)
+    assert sum("Frage: Was wurde entschieden?" in c for c in llm.calls) >= 4
+
+
+# ---------------------------------------------------------------- Aufnahme
+def test_sysbuffer_pads_and_limits():
+    import numpy as np
+
+    from mitschrift.recorder import RATE, _SysBuffer
+
+    b = _SysBuffer()
+    b.push(np.ones(50, dtype=np.float32))                     # vor Mikrofon-Start: verworfen
+    assert b.pull(100).tolist() == [0.0] * 100                # nichts da -> Stille
+    b.enabled = True
+    b.push(np.ones(50, dtype=np.float32))
+    out = b.pull(100)
+    assert out[:50].sum() == 50 and out[50:].sum() == 0      # Rest mit Stille aufgefüllt
+    b.push(np.ones(RATE * 2, dtype=np.float32))               # 2 s Rückstand bleiben erhalten
+    assert b._buf.size == RATE * 2
+    b.push(np.ones(RATE * 4, dtype=np.float32))               # > 5 s -> Ältestes verworfen
+    assert b._buf.size == RATE * 5
+
+
+def test_level_scale():
+    import numpy as np
+
+    from mitschrift.recorder import _level
+
+    assert _level(np.zeros(100, dtype=np.float32)) == 0.0
+    assert 0.9 < _level(np.ones(100, dtype=np.float32)) <= 1.0

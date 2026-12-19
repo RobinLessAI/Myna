@@ -65,9 +65,10 @@ class PipelineWorker(QThread):
 
     def __init__(self, profile: Profile, *, audio_path: str | None = None,
                  transcript_text: str | None = None, template: Template | None = None,
-                 language: str = "de", timestamps: bool = True, parent=None):
+                 language: str = "de", timestamps: bool = True, summarizer=None, parent=None):
         super().__init__(parent)
         self.profile = profile
+        self.summarizer = summarizer  # geteiltes, bereits geladenes Sprachmodell (optional)
         self.audio_path = audio_path
         self.transcript_text = transcript_text
         self.template = template
@@ -103,8 +104,9 @@ class PipelineWorker(QThread):
             if self.template and text:
                 base = span if self.audio_path else 0.0
                 rest = 1.0 - base
-                summ = summarizer.Summarizer(models.llm_path(self.profile.llm), self.profile.n_ctx,
-                                             self.profile.llm.get("system_suffix", ""))
+                summ = self.summarizer or summarizer.Summarizer(
+                    models.llm_path(self.profile.llm), self.profile.n_ctx,
+                    self.profile.llm.get("system_suffix", ""))
 
                 def on_status(msg: str, p: float) -> None:
                     self.status.emit(msg)
@@ -114,11 +116,49 @@ class PipelineWorker(QThread):
                     result = summ.summarize(text, self.template, self.summary_token.emit,
                                             on_status, self.cancel_event)
                 finally:
-                    summ.unload()
+                    if self.summarizer is None:
+                        summ.unload()
                 self.summary_ready.emit(result)
             self.progress.emit(1.0)
             self.status.emit("Fertig")
         except (transcriber.Cancelled, summarizer.Cancelled):
+            self.cancelled.emit()
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            self.failed.emit(_friendly_pipeline_error(e))
+
+
+class AskWorker(QThread):
+    """Beantwortet eine Frage zum Transkript."""
+
+    status = Signal(str)
+    token = Signal(str)
+    answer_ready = Signal(str)
+    failed = Signal(str)
+    cancelled = Signal()
+
+    def __init__(self, summarizer, transcript: str, question: str,
+                 history: list[tuple[str, str]], parent=None):
+        super().__init__(parent)
+        self.summ = summarizer
+        self.transcript = transcript
+        self.question = question
+        self.history = history
+        self.cancel_event = threading.Event()
+
+    def cancel(self) -> None:
+        self.cancel_event.set()
+
+    def run(self) -> None:
+        from .. import summarizer
+
+        try:
+            result = self.summ.answer(self.transcript, self.question, self.history,
+                                      self.token.emit, lambda m, _p: self.status.emit(m),
+                                      self.cancel_event)
+            self.answer_ready.emit(result)
+            self.status.emit("Fertig")
+        except summarizer.Cancelled:
             self.cancelled.emit()
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()

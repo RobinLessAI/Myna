@@ -56,13 +56,59 @@ unter **Einstellungen → Leistungsprofil ändern** wechseln.
 
 ## 4. So funktioniert's
 
-1. **Datei wählen**: Ziehe eine Audio- oder Videodatei in das Feld oben, oder klicke darauf.
+1. **Datei wählen**: Ziehe eine Audio- oder Videodatei in das Feld oben, klicke darauf – oder nimm direkt auf (siehe unten).
    Unterstützt werden u. a. MP3, WAV, M4A, MP4, MOV, MKV, WEBM, OGG und FLAC.
 2. **Sprache** der Aufnahme wählen (meist „Deutsch“).
 3. **Vorlage** wählen, z. B. „Besprechungsprotokoll“.
 4. Auf **„Transkribieren und zusammenfassen“** klicken.
 
 Du siehst live, wie der Text entsteht. Danach schreibt das Programm die Zusammenfassung.
+
+### Meetings direkt aufnehmen
+
+Rechts oben findest du den Bereich **Aufnahme**:
+
+1. Wähle dein **Mikrofon** aus.
+2. Klicke auf **„● Aufnahme starten“**. Aufgenommen werden immer **dein Mikrofon und der
+   Computer-Ton** – also auch die anderen Teilnehmenden in Zoom, Teams, Google Meet usw.
+   An den beiden Pegelanzeigen siehst du, dass beides ankommt.
+3. Klicke auf **„■ Aufnahme beenden“**. Die Aufnahme wird im Ordner
+   **Dokumente/Mitschrift/Aufnahmen** gespeichert und – wenn das Häkchen gesetzt ist – sofort
+   transkribiert und zusammengefasst.
+
+> ⚠️ **Rechtlicher Hinweis:** Gespräche dürfen nur mit Einverständnis aller Beteiligten
+> aufgezeichnet werden (in Deutschland § 201 StGB). Frage zu Beginn kurz nach.
+
+> 🎧 **Tipp: Kopfhörer verwenden.** Ohne Kopfhörer nimmt das Mikrofon den Ton aus den
+> Lautsprechern noch einmal auf. Die Stimmen der anderen sind dann doppelt (leicht verhallt)
+> in der Aufnahme. Mit Kopfhörern passiert das nicht.
+
+**Mac:** Beim ersten Start einer Aufnahme fragt macOS nach zwei Berechtigungen:
+**Mikrofon** und **Bildschirm- & Systemaudioaufnahme** (wird für den Computer-Ton benötigt –
+es wird *kein* Bild aufgenommen). Erlaube beides. Falls du es versehentlich abgelehnt hast:
+**Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon** bzw.
+**→ Bildschirm- & Systemaudioaufnahme** → „Mitschrift“ einschalten und das Programm neu starten.
+Der Computer-Ton kann auf dem Mac ab macOS 13 (Ventura) aufgenommen werden.
+
+### Eigene Anweisung (freier Prompt)
+
+Statt einer Vorlage kannst du in der Vorlagen-Auswahl ganz unten
+**„✏️ Eigene Anweisung (freier Prompt) …“** wählen. Dann erscheint ein Textfeld, in das du
+frei schreibst, was das Sprachmodell mit dem Transkript machen soll – zum Beispiel:
+
+- „Schreibe aus dem Gespräch einen LinkedIn-Beitrag mit höchstens 150 Wörtern.“
+- „Liste alle Einwände des Kunden auf und formuliere zu jedem eine Antwort.“
+- „Erstelle eine E-Mail an alle Teilnehmenden mit den Ergebnissen.“
+
+Gefällt dir das Ergebnis, kannst du die Anweisung mit **„Als Vorlage speichern …“** dauerhaft
+als Vorlage ablegen.
+
+### Fragen an das Transkript
+
+Im Reiter **„Fragen“** kannst du dem Sprachmodell Fragen zum Transkript stellen, z. B.
+„Was hat Anna zum Budget gesagt?“ oder „Welche Termine wurden genannt?“. Die Antwort nennt,
+wenn möglich, die Stelle mit Zeitstempel. Folgefragen („Und bis wann?“) beziehen sich auf den
+bisherigen Verlauf. Auch das läuft komplett offline.
 
 **Tipps**
 - Im Reiter **Transkript** kannst du Hörfehler korrigieren und dann mit
@@ -112,6 +158,11 @@ Die Vorlagen liegen als Textdateien im Ordner **Dokumente/Mitschrift/Vorlagen**.
 sie also auch mit anderen teilen oder sichern.
 
 ## 6. Häufige Fragen
+
+**Bei der Aufnahme fehlt der Computer-Ton (Pegel „Computer-Ton“ bleibt leer).**
+Windows: Der Ton wird von dem Gerät aufgenommen, das in Windows als **Standard-Ausgabegerät**
+eingestellt ist. Prüfe, dass die Meeting-Software auf dasselbe Gerät ausgibt.
+Mac: Prüfe die Berechtigung „Bildschirm- & Systemaudioaufnahme“ (siehe oben).
 
 **Werden meine Daten irgendwohin geschickt?**
 Nein. Nur beim einmaligen Download der KI-Modelle verbindet sich das Programm mit dem
