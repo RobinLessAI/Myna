@@ -1,29 +1,33 @@
-# PyInstaller-Bauanleitung für Windows und macOS.
-# Aufruf aus dem Projektordner:  pyinstaller packaging/mitschrift.spec --noconfirm
+# PyInstaller-Bauanleitung für Windows, macOS (Apple-Chip und Intel) und Linux.
+# Aufruf aus dem Projektordner:  pyinstaller packaging/myna.spec --noconfirm
+import os
 import sys
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all
 
 ROOT = Path(SPECPATH).parent
-APP_NAME = "Mitschrift"
+APP_NAME = "Myna"
+VERSION = os.environ.get("APP_VERSION", "1.0.0")
 
 datas = [
     (str(ROOT / "models.json"), "."),
     (str(ROOT / "vorlagen"), "vorlagen"),
+    (str(ROOT / "myna" / "assets"), "myna/assets"),
+    (str(ROOT / "THIRD_PARTY_LICENSES.md"), "."),
     (str(ROOT / "packaging" / "icon.png"), "."),
 ]
 binaries = []
 hiddenimports = []
-for pkg in ("faster_whisper", "ctranslate2", "llama_cpp", "av", "onnxruntime", "tokenizers", "docx",
-            "soundcard", "livekit"):
+for pkg in ("faster_whisper", "ctranslate2", "llama_cpp", "av", "onnxruntime", "sherpa_onnx", "tokenizers",
+            "docx", "soundcard", "livekit"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
     hiddenimports += h
 
 # macOS: Hilfsprogramm für Computer-Audio (wird im Workflow mit swiftc gebaut)
-helper = ROOT / "build" / "mitschrift-systemaudio"
+helper = ROOT / "build" / "myna-systemaudio"
 if sys.platform == "darwin" and helper.exists():
     binaries.append((str(helper), "."))
 
@@ -58,16 +62,21 @@ if sys.platform == "darwin":
         coll,
         name=f"{APP_NAME}.app",
         icon=icon,
-        bundle_identifier="de.mitschrift.app",
+        bundle_identifier="de.robinweniger.myna",
+        version=VERSION,
         info_plist={
             "CFBundleDisplayName": APP_NAME,
-            "CFBundleShortVersionString": "1.0.0",
+            "CFBundleShortVersionString": VERSION,
+            "CFBundleVersion": VERSION,
+            "NSHumanReadableCopyright": "© Robin Weniger, Digitale Weiterbildungen",
             "NSHighResolutionCapable": True,
             "LSMinimumSystemVersion": "12.0",
             "NSMicrophoneUsageDescription":
-                "Mitschrift nimmt über das Mikrofon Besprechungen auf, um sie lokal zu transkribieren.",
+                "Myna nimmt über das Mikrofon Besprechungen auf, um sie lokal zu transkribieren.",
             "NSScreenCaptureUsageDescription":
-                "Mitschrift nimmt den Computer-Ton (z. B. Online-Meetings) auf, um ihn lokal zu transkribieren.",
+                "Myna nimmt den Computer-Ton (z. B. Online-Meetings) auf, um ihn lokal zu transkribieren.",
+            "NSAudioCaptureUsageDescription":
+                "Myna nimmt den Computer-Ton (z. B. Online-Meetings) auf, um ihn lokal zu transkribieren.",
             "CFBundleDocumentTypes": [{
                 "CFBundleTypeName": "Audio/Video",
                 "CFBundleTypeRole": "Viewer",

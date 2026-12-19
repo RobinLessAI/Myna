@@ -1,6 +1,6 @@
 """Selbsttest des fertig gebauten Programms (ohne Modelle, ohne Internet).
 
-Aufruf:  Mitschrift --selbsttest   → schreibt das Ergebnis nach selbsttest.txt
+Aufruf:  Myna --selbsttest   → schreibt das Ergebnis nach selbsttest.txt
 Prüft, ob alle eingebauten Bibliotheken (Audio-Dekodierung, Sprach-Erkennung,
 Sprachmodell-Laufzeit, Export) im gebauten Paket vorhanden sind und funktionieren.
 """
@@ -85,13 +85,13 @@ def run(out_file: str = "selbsttest.txt") -> bool:
             import soundcard  # noqa: F401  (Geräte gibt es auf Build-Servern meist nicht)
         except AssertionError:
             if sys.platform.startswith("linux"):
-                return "übersprungen (kein PulseAudio-Server – Linux ist keine Zielplattform)"
+                return "übersprungen (kein Audio-Server auf dem Build-Server)"
             raise
 
         from . import recorder
         if sys.platform == "darwin":
             helper = recorder.systemaudio_helper()
-            assert helper is not None, "Hilfsprogramm mitschrift-systemaudio fehlt im Paket"
+            assert helper is not None, "Hilfsprogramm myna-systemaudio fehlt im Paket"
             return f"soundcard, Mac-Hilfsprogramm: {helper.name}"
         return "soundcard"
 
@@ -103,6 +103,34 @@ def run(out_file: str = "selbsttest.txt") -> bool:
         assert out.suffix == ".m4a", out
         return f"{out.stat().st_size} Bytes"
 
+    def speakers():
+        import os
+
+        import numpy as np
+
+        from . import diarization
+        from .transcriber import Segment
+        import sherpa_onnx
+        model = os.environ.get("MYNA_SELFTEST_SPEAKER_MODEL")
+        if not model:
+            return f"sherpa-onnx {getattr(sherpa_onnx, '__version__', '')} geladen (ohne Modell)"
+        rng = np.random.default_rng(0)
+        audio = (rng.standard_normal(16000 * 6) * 0.1).astype(np.float32)
+        segs = [Segment(0.0, 3.0, "a"), Segment(3.0, 6.0, "b")]
+        d = diarization.diarize("", segs, model, tmp / "proben", audio=audio)
+        assert len(d.labels) == 2, d.labels
+        return f"sherpa-onnx, {d.num_speakers} Sprecher im Testsignal"
+
+    def assets():
+        from . import config
+        base = config.resource_dir()
+        need = [base / "myna" / "assets" / n for n in ("logo.svg", "check.svg", "hersteller-logo.png")]
+        need.append(base / "THIRD_PARTY_LICENSES.md")
+        missing = [p.name for p in need if not p.exists()]
+        assert not missing, f"fehlt: {missing}"
+        return "Logo, Symbole, Lizenzen"
+
+    check("Programmdateien", assets)
     check("Audio-Dekodierung (PyAV)", audio)
     def aec():
         import numpy as np
@@ -119,6 +147,7 @@ def run(out_file: str = "selbsttest.txt") -> bool:
     check("Echo-Unterdrückung", aec)
     check("Aufnahme komprimieren (M4A)", m4a)
     check("Sprach-Erkennung (VAD/onnxruntime)", vad)
+    check("Sprechererkennung (sherpa-onnx)", speakers)
     check("Transkriptions-Laufzeit", ct2)
     check("Sprachmodell-Laufzeit", llama)
     check("Modellkatalog", catalog)

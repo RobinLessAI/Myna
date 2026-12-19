@@ -1,11 +1,11 @@
-// mitschrift-systemaudio – nimmt den Computer-Ton (Systemaudio) auf dem Mac auf.
+// myna-systemaudio – nimmt den Computer-Ton (Systemaudio) auf dem Mac auf.
 //
 // Nutzt ScreenCaptureKit (ab macOS 13). Gibt den Ton als 32-Bit-Float, mono, 16 kHz
 // fortlaufend auf stdout aus. Statusmeldungen gehen auf stderr ("READY" / "ERROR: …").
 // Beendet sich, wenn stdin geschlossen wird oder SIGTERM kommt.
 //
 // Wird beim Bauen der Mac-Version automatisch kompiliert (siehe .github/workflows/build.yml):
-//   swiftc -O -target arm64-apple-macos13.0 -o build/mitschrift-systemaudio main.swift
+//   swiftc -O -target arm64-apple-macos13.0 -o build/myna-systemaudio main.swift
 
 import AVFoundation
 import CoreMedia
@@ -21,14 +21,14 @@ func log(_ s: String) {
 
 final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     private var stream: SCStream?
-    private let audioQueue = DispatchQueue(label: "mitschrift.audio")
-    private let screenQueue = DispatchQueue(label: "mitschrift.screen")
+    private let audioQueue = DispatchQueue(label: "myna.audio")
+    private let screenQueue = DispatchQueue(label: "myna.screen")
 
     func start() async throws {
         // Löst beim ersten Mal die Abfrage der Berechtigung „Bildschirm- & Systemaudioaufnahme“ aus.
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first else {
-            throw NSError(domain: "mitschrift", code: 3,
+            throw NSError(domain: "myna", code: 3,
                           userInfo: [NSLocalizedDescriptionKey: "Kein Bildschirm gefunden"])
         }
         let filter = SCContentFilter(display: display, excludingApplications: [], exceptingWindows: [])

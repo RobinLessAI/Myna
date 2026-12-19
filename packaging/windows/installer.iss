@@ -2,16 +2,21 @@
 ; Wird automatisch von GitHub Actions ausgeführt (siehe .github/workflows/build.yml).
 ; Installiert ohne Administratorrechte in den Benutzerordner.
 
-#define AppName "Mitschrift"
+#define AppName "Myna"
+#define AppPublisher "Robin Weniger, Digitale Weiterbildungen"
+#define AppURL "https://www.robinweniger.de"
 #ifndef AppVersion
   #define AppVersion "1.0.0"
 #endif
 
 [Setup]
-AppId={{6D2B1A6E-3C1F-4C8E-9A57-6F1E0D8B7A21}
+AppId={{B1F4C7A2-5D3E-4F81-9C6B-2E7A0D4F8C13}
 AppName={#AppName}
 AppVersion={#AppVersion}
-AppPublisher={#AppName}
+AppPublisher={#AppPublisher}
+AppPublisherURL={#AppURL}
+AppSupportURL={#AppURL}
+AppCopyright=© Robin Weniger, Digitale Weiterbildungen
 DefaultDirName={autopf}\{#AppName}
 DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
@@ -45,5 +50,5 @@ Filename: "{app}\{#AppName}.exe"; Description: "{#AppName} jetzt starten"; Flags
 
 [UninstallDelete]
 ; Die heruntergeladenen Modelle (mehrere GB) werden bei der Deinstallation mit entfernt.
-; Eigene Vorlagen in "Dokumente\Mitschrift" bleiben erhalten.
-Type: filesandordirs; Name: "{localappdata}\{#AppName}\{#AppName}\modelle"
+; Aufnahmen und eigene Vorlagen in "Dokumente\Myna" bleiben erhalten.
+Type: filesandordirs; Name: "{localappdata}\Robin Weniger\{#AppName}\modelle"

@@ -1,7 +1,7 @@
 """Vorlagen für Zusammenfassungen.
 
 Jede Vorlage ist eine einfache Textdatei (.md) im Ordner
-'Dokumente/Mitschrift/Vorlagen'. Aufbau:
+'Dokumente/Myna/Vorlagen'. Aufbau:
 
     ---
     name: Besprechungsprotokoll

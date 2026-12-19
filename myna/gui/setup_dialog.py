@@ -14,7 +14,7 @@ def _gb(n: float) -> str:
 
 
 class SetupDialog(QDialog):
-    def __init__(self, current_profile: str | None = None, parent=None):
+    def __init__(self, current_profile: str | None = None, parent=None, preselect: str | None = None):
         super().__init__(parent)
         self.setWindowTitle(f"{config.APP_NAME} – Einrichtung")
         self.setMinimumWidth(560)
@@ -23,14 +23,14 @@ class SetupDialog(QDialog):
 
         hw = hardware.detect()
         recommended = hardware.recommend_profile(hw)
-        preselect = current_profile or recommended
+        preselect = preselect or current_profile or recommended
 
         lay = QVBoxLayout(self)
         title = QLabel(f"<h2>Willkommen bei {config.APP_NAME}</h2>" if not current_profile
                        else "<h2>Leistungsprofil ändern</h2>")
         lay.addWidget(title)
         intro = QLabel(
-            "Für die Transkription und die Zusammenfassungen braucht das Programm zwei KI-Modelle. "
+            "Für Transkription, Sprechererkennung und Zusammenfassungen braucht Myna KI-Modelle. "
             "Sie werden <b>einmalig</b> heruntergeladen. Danach arbeitet das Programm "
             "<b>vollständig offline</b>: Deine Aufnahmen verlassen nie deinen Computer.")
         intro.setWordWrap(True)
@@ -46,8 +46,9 @@ class SetupDialog(QDialog):
                     "ca. " + f"{p.total_size_gb:.1f}".replace(".", ",") + " GB Download")
             rb = QRadioButton()
             rb.setProperty("profile", p.key)
-            lbl = QLabel(f"<b>{p.label}</b>{extra}<br><span style='color:#555'>{p.description} "
-                         f"({size})</span>")
+            names = f"{p.whisper.get('name', p.whisper_key)} + {p.llm.get('name', p.llm_key)}"
+            lbl = QLabel(f"<b>{p.label}</b>{extra}<br><span style='color:#555'>{p.description}<br>"
+                         f"{names} ({size})</span>")
             lbl.setWordWrap(True)
             lbl.setTextInteractionFlags(Qt.NoTextInteraction)
             lbl.mousePressEvent = lambda _e, r=rb: r.setChecked(True)
@@ -73,6 +74,7 @@ class SetupDialog(QDialog):
         self.cancel_btn = QPushButton("Abbrechen")
         self.cancel_btn.clicked.connect(self._cancel)
         self.ok_btn = QPushButton("Herunterladen und loslegen")
+        self.ok_btn.setObjectName("Primary")
         self.ok_btn.setDefault(True)
         self.ok_btn.clicked.connect(self._start)
         btns.addWidget(self.cancel_btn)
@@ -85,7 +87,7 @@ class SetupDialog(QDialog):
     def _start(self) -> None:
         key = self._profile_key()
         profile = models.get_profile(key)
-        if models.profile_installed(profile):
+        if models.profile_installed(profile) and models.speaker_installed():
             self.selected_profile = key
             self.accept()
             return

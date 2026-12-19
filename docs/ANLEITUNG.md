@@ -1,11 +1,11 @@
-# Mitschrift – Anleitung
+# Myna – Anleitung
 
-**Mitschrift** wandelt Audio- und Videoaufnahmen in Text um und erstellt daraus
-Zusammenfassungen nach Vorlagen, zum Beispiel Besprechungsprotokolle, Interview-Auswertungen
+**Myna** wandelt Audio- und Videoaufnahmen in Text um, erkennt, wer wann spricht, und erstellt
+daraus Zusammenfassungen nach Vorlagen, zum Beispiel Besprechungsprotokolle, Interview-Auswertungen
 oder Lernzusammenfassungen.
 
-**Alles läuft auf deinem eigenen Computer.** Nach der Einrichtung braucht das Programm
-kein Internet mehr. Deine Aufnahmen und Texte verlassen nie deinen Rechner.
+**Alles läuft auf deinem eigenen Computer.** Nach der Einrichtung braucht Myna kein Internet
+mehr. Deine Aufnahmen und Texte verlassen nie deinen Rechner.
 
 ---
 
@@ -13,7 +13,7 @@ kein Internet mehr. Deine Aufnahmen und Texte verlassen nie deinen Rechner.
 
 | | Mindestens | Empfohlen |
 |---|---|---|
-| Betriebssystem | Windows 10/11 (64 Bit) oder macOS 12 mit Apple-Chip (M1–M4) | aktuelle Version |
+| Betriebssystem | Windows 10/11 (64 Bit), macOS 12 (Apple-Chip oder Intel) oder Linux (z. B. Ubuntu 22.04) | aktuelle Version |
 | Arbeitsspeicher | 8 GB | 16 GB oder mehr |
 | Freier Speicherplatz | 5 GB | 10 GB |
 | Internet | nur einmalig für den Download der KI-Modelle | – |
@@ -22,7 +22,7 @@ kein Internet mehr. Deine Aufnahmen und Texte verlassen nie deinen Rechner.
 
 ### Windows
 
-1. Lade `Mitschrift-…-Windows-Setup.exe` herunter und starte die Datei per Doppelklick.
+1. Lade `Myna-…-Windows-Setup.exe` herunter und starte die Datei per Doppelklick.
 2. Möglicherweise erscheint die Meldung **„Der Computer wurde durch Windows geschützt“**.
    Klicke dann auf **„Weitere Informationen“** und danach auf **„Trotzdem ausführen“**.
    *(Diese Meldung erscheint bei Programmen, die nicht über einen kostenpflichtigen
@@ -31,18 +31,29 @@ kein Internet mehr. Deine Aufnahmen und Texte verlassen nie deinen Rechner.
 
 ### Mac
 
-1. Lade `Mitschrift-…-Mac-arm64.dmg` herunter und öffne die Datei per Doppelklick.
-2. Ziehe **Mitschrift** auf den Ordner **Programme**.
-3. Starte Mitschrift aus dem Programme-Ordner. Beim **ersten** Start meldet macOS:
-   *„Mitschrift“ kann nicht geöffnet werden.* Klicke auf **„Fertig“** bzw. **„OK“**.
+Es gibt zwei Versionen. Welche du brauchst, siehst du unter  → **Über diesen Mac**:
+Steht dort **„Chip: Apple M1“** (M2, M3, M4 …), nimm `Myna-…-Mac-Apple-Chip.dmg`.
+Steht dort **„Prozessor: Intel“**, nimm `Myna-…-Mac-Intel.dmg`.
+
+1. Öffne die DMG-Datei per Doppelklick.
+2. Ziehe **Myna** auf den Ordner **Programme**.
+3. Starte Myna aus dem Programme-Ordner. Beim **ersten** Start meldet macOS:
+   *„Myna“ kann nicht geöffnet werden.* Klicke auf **„Fertig“** bzw. **„OK“**.
 4. Öffne **Systemeinstellungen → Datenschutz & Sicherheit**. Scrolle ganz nach unten
-   und klicke bei „Mitschrift wurde blockiert …“ auf **„Dennoch öffnen“**. Bestätige mit
+   und klicke bei „Myna wurde blockiert …“ auf **„Dennoch öffnen“**. Bestätige mit
    deinem Passwort.
-5. Ab jetzt startet Mitschrift ganz normal.
+5. Ab jetzt startet Myna ganz normal.
+
+### Linux
+
+1. Lade `Myna-…-Linux-x86_64.AppImage` herunter.
+2. Mache die Datei ausführbar: Rechtsklick → **Eigenschaften → Als Programm ausführen erlauben**
+   oder im Terminal `chmod +x Myna-*.AppImage`.
+3. Starte sie per Doppelklick. Eine Installation ist nicht nötig.
 
 ## 3. Einrichtung beim ersten Start (einmalig, mit Internet)
 
-Beim ersten Start erkennt Mitschrift deinen Computer und schlägt ein **Leistungsprofil** vor:
+Beim ersten Start erkennt Myna deinen Computer und schlägt ein **Leistungsprofil** vor:
 
 - **Kompakt**: für ältere Rechner mit 8 GB Arbeitsspeicher (ca. 3 GB Download)
 - **Standard**: für die meisten Rechner (ca. 4 GB Download)
@@ -51,76 +62,113 @@ Beim ersten Start erkennt Mitschrift deinen Computer und schlägt ein **Leistung
 Übernimm einfach den Vorschlag und klicke auf **„Herunterladen und loslegen“**.
 Wird der Download unterbrochen, geht er beim nächsten Versuch an derselben Stelle weiter.
 
-Danach funktioniert das Programm **dauerhaft ohne Internet**. Das Profil kannst du jederzeit
-unter **Einstellungen → Leistungsprofil ändern** wechseln.
+Danach funktioniert Myna **dauerhaft ohne Internet**. Das Profil kannst du jederzeit unter
+**Einstellungen → Leistungsprofil** wechseln. Dort siehst du auch, welche Modelle genau
+verwendet werden.
 
-## 4. So funktioniert's
+## 4. Die Oberfläche
 
-1. **Datei wählen**: Ziehe eine Audio- oder Videodatei in das Feld oben, klicke darauf – oder nimm direkt auf (siehe unten).
+Links ist die **Seitenleiste** (mit dem Symbol oben rechts ein- und ausklappbar):
+
+| Menüpunkt | Wofür |
+|---|---|
+| **Neue Aufnahme** | Datei wählen und transkribieren |
+| **Archiv** | alle bisherigen Aufnahmen mit Transkript und Zusammenfassung, durchsuchbar |
+| **Aufnehmen** | Meeting direkt aufnehmen (Mikrofon + Computer-Ton) |
+| **Chatbot** | Fragen an das geöffnete Transkript stellen |
+| **Vorlagen** | Vorlagen ansehen, bearbeiten und neu anlegen |
+| **Einstellungen** | Leistungsprofil, Sprechererkennung, Aufnahme, Speicherorte |
+| **Information** | Version und Hersteller |
+
+Darunter stehen unter **Zuletzt** deine letzten drei Aufnahmen.
+
+## 5. So funktioniert's
+
+1. Klicke auf **Neue Aufnahme**. Ziehe eine Audio- oder Videodatei in das Feld oder klicke darauf.
    Unterstützt werden u. a. MP3, WAV, M4A, MP4, MOV, MKV, WEBM, OGG und FLAC.
 2. **Sprache** der Aufnahme wählen (meist „Deutsch“).
 3. **Vorlage** wählen, z. B. „Besprechungsprotokoll“.
-4. Auf **„Transkribieren und zusammenfassen“** klicken.
+4. **Sprecher erkennen**: „Automatisch“ lassen oder die Anzahl der Personen angeben
+   (das ist genauer, wenn du sie kennst).
+5. Auf **„Transkribieren und zusammenfassen“** klicken.
 
-Du siehst live, wie der Text entsteht. Danach schreibt das Programm die Zusammenfassung.
+Du siehst live, wie der Text entsteht. Oben in der Mitte wechselst du zwischen
+**Transkript**, **Zusammenfassung** und **Download**.
+
+### Sprecher benennen
+
+Nach der Transkription erkennt Myna, wer wann spricht, und zeigt für jede Person eine Karte:
+
+1. Klicke auf ▶, um einen **echten Ausschnitt** dieser Person zu hören.
+   Mit **„Andere Stimmprobe“** hörst du eine weitere Stelle.
+2. Trage den **Namen** ein. Im Transkript steht sofort der Name statt „Sprecher 1“.
+3. Hat Myna eine Person versehentlich doppelt erkannt, gib beiden Karten **denselben Namen** –
+   sie werden zusammengeführt.
+4. Wurde die Zusammenfassung schon vorher erstellt, erscheint ein Hinweis
+   **„Neu zusammenfassen“**, damit die Namen auch dort stehen.
 
 ### Meetings direkt aufnehmen
 
-Rechts oben findest du den Bereich **Aufnahme**:
-
-1. Wähle dein **Mikrofon** aus.
-2. Klicke auf **„● Aufnahme starten“**. Aufgenommen werden immer **dein Mikrofon und der
-   Computer-Ton** – also auch die anderen Teilnehmenden in Zoom, Teams, Google Meet usw.
-   An den beiden Pegelanzeigen siehst du, dass beides ankommt.
-3. Klicke auf **„■ Aufnahme beenden“**. Die Aufnahme wird im Ordner
-   **Dokumente/Mitschrift/Aufnahmen** gespeichert und – wenn das Häkchen gesetzt ist – sofort
-   transkribiert und zusammengefasst.
+1. Öffne **Aufnehmen** und wähle dein **Mikrofon** aus.
+2. Klicke auf den roten Knopf. Aufgenommen werden immer **dein Mikrofon und der
+   Computer-Ton**, also auch die anderen Teilnehmenden in Zoom, Teams, Google Meet usw.
+   An den beiden Pegelanzeigen siehst du, dass beides ankommt. Während der Aufnahme
+   steht die Zeit auch in der Seitenleiste.
+3. Klicke auf den Stopp-Knopf. Die Aufnahme wird im Ordner **Dokumente/Myna/Aufnahmen**
+   gespeichert und, wenn das Häkchen gesetzt ist, sofort transkribiert und zusammengefasst.
 
 > ⚠️ **Rechtlicher Hinweis:** Gespräche dürfen nur mit Einverständnis aller Beteiligten
 > aufgezeichnet werden (in Deutschland § 201 StGB). Frage zu Beginn kurz nach.
 
 > 🎧 **Am besten mit Kopfhörern.** Ohne Kopfhörer nimmt das Mikrofon den Ton aus den
-> Lautsprechern ein zweites Mal auf – die Stimmen der anderen wären doppelt (verhallt) in
+> Lautsprechern ein zweites Mal auf. Die Stimmen der anderen wären dann doppelt (verhallt) in
 > der Aufnahme. Dagegen hilft die **Echo-Unterdrückung** (standardmäßig eingeschaltet):
-> Sie erkennt automatisch, wenn Lautsprecher-Echo im Mikrofon landet, und rechnet es heraus –
+> Sie erkennt automatisch, wenn Lautsprecher-Echo im Mikrofon landet, und rechnet es heraus,
 > so wie Zoom oder Teams es tun. Mit Kopfhörern bleibt dein Mikrofon unverändert.
-> Grenzen: In den ersten Sekunden einer Aufnahme kann noch etwas Echo enthalten sein, und
-> wenn mehrere gleichzeitig sprechen, wird die Transkription an diesen Stellen ungenauer.
 
 **Mac:** Beim ersten Start einer Aufnahme fragt macOS nach zwei Berechtigungen:
-**Mikrofon** und **Bildschirm- & Systemaudioaufnahme** (wird für den Computer-Ton benötigt –
-es wird *kein* Bild aufgenommen). Erlaube beides. Falls du es versehentlich abgelehnt hast:
+**Mikrofon** und **Bildschirm- & Systemaudioaufnahme**. Die zweite wird für den Computer-Ton
+benötigt, es wird *kein* Bild aufgenommen. Erlaube beides. Falls du es versehentlich abgelehnt hast:
 **Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon** bzw.
-**→ Bildschirm- & Systemaudioaufnahme** → „Mitschrift“ einschalten und das Programm neu starten.
+**→ Bildschirm- & Systemaudioaufnahme** → „Myna“ einschalten und Myna neu starten.
 Der Computer-Ton kann auf dem Mac ab macOS 13 (Ventura) aufgenommen werden.
+
+**Linux:** Der Computer-Ton wird über PulseAudio bzw. PipeWire aufgenommen (bei aktuellen
+Systemen vorhanden).
 
 ### Eigene Anweisung (freier Prompt)
 
-Statt einer Vorlage kannst du in der Vorlagen-Auswahl ganz unten
-**„✏️ Eigene Anweisung (freier Prompt) …“** wählen. Dann erscheint ein Textfeld, in das du
-frei schreibst, was das Sprachmodell mit dem Transkript machen soll – zum Beispiel:
+Statt einer Vorlage kannst du ganz unten in der Vorlagen-Auswahl
+**„Eigene Anweisung (freier Prompt)“** wählen. Dann erscheint ein Textfeld, in das du
+frei schreibst, was das Sprachmodell mit dem Transkript machen soll, zum Beispiel:
 
 - „Schreibe aus dem Gespräch einen LinkedIn-Beitrag mit höchstens 150 Wörtern.“
 - „Liste alle Einwände des Kunden auf und formuliere zu jedem eine Antwort.“
 - „Erstelle eine E-Mail an alle Teilnehmenden mit den Ergebnissen.“
 
-Gefällt dir das Ergebnis, kannst du die Anweisung mit **„Als Vorlage speichern …“** dauerhaft
-als Vorlage ablegen.
+Brauchst du die Anweisung öfter, lege sie unter **Vorlagen → Neue Vorlage** dauerhaft an.
 
-### Fragen an das Transkript
+### Chatbot: Fragen an das Transkript
 
-Im Reiter **„Fragen“** kannst du dem Sprachmodell Fragen zum Transkript stellen, z. B.
+Unter **Chatbot** stellst du dem Sprachmodell Fragen zum geöffneten Transkript, z. B.
 „Was hat Anna zum Budget gesagt?“ oder „Welche Termine wurden genannt?“. Die Antwort nennt,
 wenn möglich, die Stelle mit Zeitstempel. Folgefragen („Und bis wann?“) beziehen sich auf den
 bisherigen Verlauf. Auch das läuft komplett offline.
 
-**Tipps**
-- Im Reiter **Transkript** kannst du Hörfehler korrigieren und dann mit
-  **„Neu zusammenfassen“** eine neue Zusammenfassung erstellen.
-- Mit „Neu zusammenfassen“ kannst du dasselbe Transkript auch mit einer **anderen Vorlage**
-  auswerten, ohne erneut zu transkribieren.
-- Über **Datei → Transkript laden** kannst du auch vorhandene Texte zusammenfassen lassen.
-- Mit **„Speichern …“** exportierst du als **Word**, **PDF**, **Markdown** oder **Text**.
+### Archiv
+
+Jede Transkription landet automatisch im **Archiv**, mit Transkript, Sprechernamen,
+Stimmproben und Zusammenfassung. Du kannst nach Namen und nach Wörtern im Transkript
+suchen, sortieren, Einträge umbenennen (Stift) und löschen (Papierkorb).
+Beim Löschen wird eine Aufnahme aus Myna mit gelöscht. Selbst gewählte Dateien bleiben
+immer, wo sie sind.
+
+### Speichern
+
+Unter **Download** speicherst du Transkript und Zusammenfassung als **Word**, **PDF**,
+**Markdown** oder **Text**. Die Zusammenfassung kannst du vorher direkt im Programm
+bearbeiten. Mit **„Neu zusammenfassen“** wertest du dasselbe Transkript mit einer anderen
+Vorlage aus, ohne erneut zu transkribieren.
 
 ### Wie lange dauert das?
 
@@ -128,15 +176,16 @@ Das hängt stark vom Computer ab. Grobe Richtwerte für **eine Stunde Aufnahme**
 
 | Computer | Transkription | Zusammenfassung |
 |---|---|---|
-| Mac mit M-Chip | 5–15 Min. | 1–4 Min. |
+| Mac mit Apple-Chip | 5–15 Min. | 1–4 Min. |
 | Aktueller Windows-Laptop | 15–40 Min. | 3–10 Min. |
-| Älterer Rechner (Profil „Kompakt“) | 20–60 Min. | 5–15 Min. |
+| Älterer Rechner / Mac mit Intel (Profil „Kompakt“) | 20–60 Min. | 5–15 Min. |
 
-Du kannst währenddessen normal weiterarbeiten.
+Die Sprechererkennung braucht zusätzlich nur etwa eine Minute. Du kannst währenddessen
+normal weiterarbeiten.
 
-## 5. Eigene Vorlagen
+## 6. Eigene Vorlagen
 
-Unter **Vorlagen → Vorlagen bearbeiten** kannst du Vorlagen anpassen, kopieren oder neu
+Unter **Vorlagen** kannst du Vorlagen anklicken und anpassen oder mit **„Neue Vorlage“** neu
 anlegen. Eine Vorlage beschreibt in normaler Sprache, wie die Zusammenfassung aussehen soll:
 
 ```
@@ -158,24 +207,29 @@ Tabelle mit den Spalten: Aufgabe | Wer | Bis wann
 - Für Tabellen die Spalten mit `|` getrennt angeben.
 - Soll die Zusammenfassung auf Englisch sein? Schreibe einfach „Antworte auf Englisch.“ in die Vorlage.
 
-Die Vorlagen liegen als Textdateien im Ordner **Dokumente/Mitschrift/Vorlagen**. Du kannst
+Die Vorlagen liegen als Textdateien im Ordner **Dokumente/Myna/Vorlagen**. Du kannst
 sie also auch mit anderen teilen oder sichern.
 
-## 6. Häufige Fragen
+## 7. Häufige Fragen
 
 **Bei der Aufnahme fehlt der Computer-Ton (Pegel „Computer-Ton“ bleibt leer).**
 Windows: Der Ton wird von dem Gerät aufgenommen, das in Windows als **Standard-Ausgabegerät**
 eingestellt ist. Prüfe, dass die Meeting-Software auf dasselbe Gerät ausgibt.
 Mac: Prüfe die Berechtigung „Bildschirm- & Systemaudioaufnahme“ (siehe oben).
 
-**Werden meine Daten irgendwohin geschickt?**
-Nein. Nur beim einmaligen Download der KI-Modelle verbindet sich das Programm mit dem
-Internet (mit huggingface.co, einer bekannten Plattform für KI-Modelle). Danach finden
-Transkription und Zusammenfassung ausschließlich auf deinem Computer statt.
+**Die Sprecher wurden nicht richtig erkannt.**
+Gib beim nächsten Mal unter „Sprecher erkennen“ die genaue Anzahl der Personen an.
+Doppelt erkannte Personen führst du zusammen, indem du beiden denselben Namen gibst.
+Sprechen mehrere gleichzeitig oder ist die Aufnahme sehr leise, wird die Erkennung ungenauer.
 
-**Kann ich das Programm auf einem Rechner ganz ohne Internet nutzen?**
+**Werden meine Daten irgendwohin geschickt?**
+Nein. Nur beim einmaligen Download der KI-Modelle verbindet sich Myna mit dem
+Internet (mit huggingface.co, einer bekannten Plattform für KI-Modelle). Danach finden
+Transkription, Sprechererkennung und Zusammenfassung ausschließlich auf deinem Computer statt.
+
+**Kann ich Myna auf einem Rechner ganz ohne Internet nutzen?**
 Ja. Richte es auf einem Rechner mit Internet ein und kopiere dann den Modell-Ordner
-(**Einstellungen → Modell-Ordner öffnen**) auf den anderen Rechner an dieselbe Stelle.
+(**Einstellungen → Speicherorte → KI-Modelle → Öffnen**) auf den anderen Rechner an dieselbe Stelle.
 
 **Die Transkription enthält Fehler.**
 Eine gute Aufnahmequalität hilft am meisten: Das Mikrofon sollte nah an den Sprechenden sein,
@@ -184,10 +238,11 @@ die Umgebung möglichst ruhig. Das Profil „Standard“ oder „Stark“ transk
 **Die Zusammenfassung enthält etwas, das so nicht gesagt wurde.**
 KI-Modelle können sich irren. Prüfe wichtige Inhalte immer anhand des Transkripts.
 
-**Das Programm meldet „Nicht genug Arbeitsspeicher“.**
+**Myna meldet „Nicht genug Arbeitsspeicher“.**
 Schließe andere Programme oder wähle unter Einstellungen das Profil „Kompakt“.
 
-**Wie deinstalliere ich das Programm?**
-- Windows: Einstellungen → Apps → Mitschrift → Deinstallieren (die Modelle werden mit entfernt).
-- Mac: Mitschrift aus dem Programme-Ordner in den Papierkorb ziehen. Die Modelle liegen unter
-  `~/Library/Application Support/Mitschrift` und können ebenfalls gelöscht werden.
+**Wie deinstalliere ich Myna?**
+- Windows: Einstellungen → Apps → Myna → Deinstallieren (die Modelle werden mit entfernt).
+- Mac: Myna aus dem Programme-Ordner in den Papierkorb ziehen. Modelle und Archiv liegen unter
+  `~/Library/Application Support/Myna` und können ebenfalls gelöscht werden.
+- Linux: die AppImage-Datei löschen. Modelle und Archiv liegen unter `~/.local/share/Myna`.

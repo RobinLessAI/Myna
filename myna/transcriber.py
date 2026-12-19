@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import gc
 import threading
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable
 
@@ -19,6 +19,7 @@ class Segment:
     start: float
     end: float
     text: str
+    speaker: int | None = None
 
 
 @dataclass
@@ -26,11 +27,46 @@ class Transcript:
     segments: list[Segment]
     language: str
     duration: float
+    speaker_names: list[str] = field(default_factory=list)
 
-    def text(self, timestamps: bool = True) -> str:
+    @property
+    def has_speakers(self) -> bool:
+        return any(s.speaker is not None for s in self.segments)
+
+    def speaker_name(self, idx: int | None) -> str:
+        if idx is None:
+            return ""
+        if 0 <= idx < len(self.speaker_names) and self.speaker_names[idx].strip():
+            return self.speaker_names[idx].strip()
+        return f"Sprecher {idx + 1}"
+
+    def text(self, timestamps: bool = True, speakers: bool = True) -> str:
+        """Transkript als Text. Mit Sprechern: aufeinanderfolgende Sätze derselben Person
+        werden zusammengefasst („[00:01:02] Anna: …“)."""
+        if speakers and self.has_speakers:
+            blocks: list[tuple[float, str, list[str]]] = []
+            for s in self.segments:
+                name = self.speaker_name(s.speaker)
+                if blocks and blocks[-1][1] == name:
+                    blocks[-1][2].append(s.text)
+                else:
+                    blocks.append((s.start, name, [s.text]))
+            sep = "\n" if timestamps else "\n\n"
+            return sep.join((f"[{fmt_time(t)}] " if timestamps else "") + f"{n}: {' '.join(ts)}"
+                            for t, n, ts in blocks)
         if not timestamps:
             return _paragraphs(self.segments)
         return "\n".join(f"[{fmt_time(s.start)}] {s.text}" for s in self.segments)
+
+    def to_dict(self) -> dict:
+        return {"language": self.language, "duration": self.duration,
+                "speaker_names": list(self.speaker_names),
+                "segments": [[round(s.start, 2), round(s.end, 2), s.text, s.speaker] for s in self.segments]}
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Transcript":
+        segs = [Segment(float(a), float(b), t, sp) for a, b, t, sp in d.get("segments", [])]
+        return cls(segs, d.get("language", ""), float(d.get("duration", 0)), list(d.get("speaker_names", [])))
 
 
 def fmt_time(sec: float) -> str:
@@ -55,7 +91,7 @@ def _paragraphs(segments: list[Segment]) -> str:
 
 
 # (Fortschritt 0..1, Text des letzten Segments)
-ProgressFn = Callable[[float, str], None]
+ProgressFn = Callable[[float, str, float], None]   # Fortschritt, neuer Text, Startzeit
 
 
 def transcribe(audio_path: str | Path, model_dir: str | Path, language: str | None,
@@ -82,8 +118,8 @@ def transcribe(audio_path: str | Path, model_dir: str | Path, language: str | No
             text = s.text.strip()
             if text:
                 segments.append(Segment(s.start, s.end, text))
-            on_progress(min(1.0, s.end / duration), text)
-        on_progress(1.0, "")
+            on_progress(min(1.0, s.end / duration), text, float(s.start))
+        on_progress(1.0, "", duration)
         return Transcript(segments, info.language, duration)
     finally:
         del model

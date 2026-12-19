@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
-# Erstellt aus dist/Mitschrift.app ein DMG-Abbild zum Herunterladen.
+# Erstellt aus dist/Myna.app ein DMG-Abbild zum Herunterladen.
 set -euo pipefail
-APP_NAME="Mitschrift"
+APP_NAME="Myna"
 VERSION="${1:-1.0.0}"
-ARCH="$(uname -m)"
+case "$(uname -m)" in arm64) ARCH="Apple-Chip" ;; *) ARCH="Intel" ;; esac
 STAGE="$(mktemp -d)"
 cp -R "dist/${APP_NAME}.app" "$STAGE/"
 ln -s /Applications "$STAGE/Programme"

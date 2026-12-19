@@ -89,6 +89,22 @@ def llm_installed(llm: dict) -> bool:
     return p.exists() and p.stat().st_size > 10_000_000
 
 
+def speaker_model(catalog: dict | None = None) -> dict | None:
+    cat = catalog or load_catalog()
+    key = cat.get("speaker_model")
+    return cat.get("speaker", {}).get(key) if key else None
+
+
+def speaker_path(model: dict | None = None) -> Path | None:
+    model = model or speaker_model()
+    return config.models_dir() / "sprecher" / model["file"] if model else None
+
+
+def speaker_installed() -> bool:
+    p = speaker_path()
+    return bool(p and p.exists() and p.stat().st_size > 1_000_000)
+
+
 def profile_installed(profile: Profile) -> bool:
     return whisper_installed(profile.whisper_key) and llm_installed(profile.llm)
 
@@ -174,6 +190,33 @@ def download_profile(profile: Profile, on_progress: ProgressFn,
         jobs.append((f"{HF_BASE}/{repo}/resolve/main/{fname}", llm_path(profile.llm), size,
                      "Zusammenfassungsmodell"))
 
+    try:
+        jobs += _speaker_jobs(session)
+    except Exception:  # noqa: BLE001 – Sprechererkennung ist optional
+        pass
+    _run_jobs(session, jobs, on_progress, cancel)
+    if jobs and not whisper_installed(profile.whisper_key):
+        (whisper_path(profile.whisper_key) / DONE_MARKER).write_text("ok", encoding="utf-8")
+    on_progress(1, 1, "Fertig")
+
+
+def _speaker_jobs(session) -> list[tuple[str, Path, int, str]]:
+    spk = speaker_model()
+    if not spk or speaker_installed():
+        return []
+    size = next((s for n, s in _repo_files(session, spk["repo"]) if n == spk["file"]), 0)
+    return [(f"{HF_BASE}/{spk['repo']}/resolve/main/{spk['file']}", speaker_path(spk), size,
+             "Modell für die Sprechererkennung")]
+
+
+def download_speaker(on_progress: ProgressFn, cancel: threading.Event | None = None) -> None:
+    """Lädt nur das Modell für die Sprechererkennung (falls es fehlt)."""
+    session = _session()
+    _run_jobs(session, _speaker_jobs(session), on_progress, cancel or threading.Event())
+    on_progress(1, 1, "Fertig")
+
+
+def _run_jobs(session, jobs, on_progress: ProgressFn, cancel: threading.Event) -> None:
     total = sum(j[2] for j in jobs) or 1
     finished = 0
     for url, target, size, label in jobs:
@@ -182,7 +225,3 @@ def download_profile(profile: Profile, on_progress: ProgressFn,
 
         _download_file(session, url, target, size, prog, cancel)
         finished += size
-
-    if jobs and not whisper_installed(profile.whisper_key):
-        (whisper_path(profile.whisper_key) / DONE_MARKER).write_text("ok", encoding="utf-8")
-    on_progress(total, total, "Fertig")

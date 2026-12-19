@@ -1,6 +1,8 @@
 faster-whisper>=1.2.0
 # PyAV 19 entfernt einen Parameter, den faster-whisper 1.2.x nutzt
 av>=12,<19
+# Macs mit Intel-Chip: neuere onnxruntime-Versionen gibt es dafür nicht mehr
+onnxruntime<1.24; sys_platform == "darwin" and platform_machine == "x86_64"
 llama-cpp-python>=0.3.16
 PySide6>=6.7
 python-docx>=1.1
@@ -10,4 +12,6 @@ requests>=2.31
 soundcard>=0.4.5
 # WebRTC-Echo-Unterdrückung (AEC3)
 livekit>=1.0
+# Sprechererkennung (WeSpeaker-Stimmerkennung über ONNX)
+sherpa-onnx>=2.0.4
 numpy

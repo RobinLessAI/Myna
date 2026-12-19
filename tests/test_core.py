@@ -10,13 +10,13 @@ sys.path.insert(0, str(ROOT))
 
 @pytest.fixture(autouse=True)
 def isolated_dirs(tmp_path, monkeypatch):
-    monkeypatch.setenv("MITSCHRIFT_DATA_DIR", str(tmp_path / "data"))
-    monkeypatch.setenv("MITSCHRIFT_USER_DIR", str(tmp_path / "user"))
+    monkeypatch.setenv("MYNA_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("MYNA_USER_DIR", str(tmp_path / "user"))
 
 
 # ----------------------------------------------------------------- Vorlagen
 def test_template_parse_and_roundtrip():
-    from mitschrift import templates
+    from myna import templates
 
     t = templates.parse("---\nname: Test\nbeschreibung: Eine Beschreibung\n---\n## A\nText\n")
     assert t.name == "Test" and t.description == "Eine Beschreibung" and t.body == "## A\nText"
@@ -25,14 +25,14 @@ def test_template_parse_and_roundtrip():
 
 
 def test_template_without_header_uses_filename(tmp_path):
-    from mitschrift import templates
+    from myna import templates
 
     t = templates.parse("Nur Anweisungen", tmp_path / "Meine Vorlage.md")
     assert t.name == "Meine Vorlage" and t.body == "Nur Anweisungen"
 
 
 def test_default_templates_installed():
-    from mitschrift import templates
+    from myna import templates
 
     names = {t.name for t in templates.load_all()}
     assert {"Besprechungsprotokoll", "Interview", "Lernzusammenfassung",
@@ -40,8 +40,8 @@ def test_default_templates_installed():
 
 
 def test_template_save_and_delete():
-    from mitschrift import templates
-    from mitschrift.templates import Template
+    from myna import templates
+    from myna.templates import Template
 
     t = Template("Neu: Test/1", "d", "body")
     p = templates.save(t)
@@ -53,7 +53,7 @@ def test_template_save_and_delete():
 
 # ----------------------------------------------------------- Modellkatalog
 def test_catalog_profiles_consistent():
-    from mitschrift import models
+    from myna import models
 
     profiles = models.list_profiles()
     assert {p.key for p in profiles} == {"kompakt", "standard", "stark"}
@@ -63,7 +63,7 @@ def test_catalog_profiles_consistent():
 
 
 def test_recommend_profile():
-    from mitschrift.hardware import HardwareInfo, recommend_profile
+    from myna.hardware import HardwareInfo, recommend_profile
 
     hw = lambda ram: HardwareInfo(ram, 4, "Windows", "AMD64", False)  # noqa: E731
     assert recommend_profile(hw(8)) == "kompakt"
@@ -77,7 +77,7 @@ def count_words(s: str) -> int:
 
 
 def test_split_by_tokens_respects_limit():
-    from mitschrift.summarizer import split_by_tokens
+    from myna.summarizer import split_by_tokens
 
     text = "\n".join(f"[00:00:{i:02d}] " + "wort " * 30 for i in range(50))
     chunks = split_by_tokens(text, 200, count_words)
@@ -87,7 +87,7 @@ def test_split_by_tokens_respects_limit():
 
 
 def test_split_long_line_without_newlines():
-    from mitschrift.summarizer import split_by_tokens
+    from myna.summarizer import split_by_tokens
 
     text = " ".join(["Das ist ein Satz mit einigen Wörtern."] * 200)
     chunks = split_by_tokens(text, 100, count_words)
@@ -102,7 +102,7 @@ def test_split_long_line_without_newlines():
     ["  ", "## Erg", "ebnis Text"],
 ])
 def test_think_filter(pieces):
-    from mitschrift.summarizer import ThinkFilter
+    from myna.summarizer import ThinkFilter
 
     f = ThinkFilter()
     out = "".join(f.feed(p) for p in pieces) + f.flush()
@@ -130,13 +130,13 @@ class FakeLLM:
 
 
 def _template():
-    from mitschrift.templates import Template
+    from myna.templates import Template
 
     return Template("T", "", "## Überblick\nKurz.")
 
 
 def test_summarize_short_single_pass():
-    from mitschrift.summarizer import Summarizer
+    from myna.summarizer import Summarizer
 
     llm = FakeLLM()
     tokens = []
@@ -147,7 +147,7 @@ def test_summarize_short_single_pass():
 
 
 def test_summarize_long_uses_chunks():
-    from mitschrift.summarizer import Summarizer
+    from myna.summarizer import Summarizer
 
     llm = FakeLLM()
     long_text = "\n".join(f"[00:{i // 60:02d}:{i % 60:02d}] " + "wort " * 40 for i in range(400))
@@ -164,7 +164,7 @@ def test_summarize_long_uses_chunks():
 def test_summarize_cancel():
     import threading
 
-    from mitschrift.summarizer import Cancelled, Summarizer
+    from myna.summarizer import Cancelled, Summarizer
 
     ev = threading.Event()
     ev.set()
@@ -190,7 +190,7 @@ Ein **wichtiger** Punkt und *kursiv*.
 def test_export_docx(tmp_path):
     from docx import Document
 
-    from mitschrift import exporter
+    from myna import exporter
 
     p = exporter.export(SAMPLE_MD, tmp_path / "out.docx", "Titel")
     doc = Document(str(p))
@@ -202,7 +202,7 @@ def test_export_docx(tmp_path):
 
 
 def test_export_md_and_txt(tmp_path):
-    from mitschrift import exporter
+    from myna import exporter
 
     md = exporter.export(SAMPLE_MD, tmp_path / "a.md", "T").read_text(encoding="utf-8")
     assert md.startswith("# T") and "| Anna |" in md
@@ -211,7 +211,7 @@ def test_export_md_and_txt(tmp_path):
 
 
 def test_transcript_formatting():
-    from mitschrift.transcriber import Segment, Transcript
+    from myna.transcriber import Segment, Transcript
 
     tr = Transcript([Segment(0, 2, "Hallo."), Segment(2.5, 4, "Wie geht's?"), Segment(10, 12, "Neu.")], "de", 12)
     assert tr.text(True).splitlines()[0] == "[00:00:00] Hallo."
@@ -219,13 +219,13 @@ def test_transcript_formatting():
 
 
 def test_qt_markdown_escapes_dates_in_bullets():
-    from mitschrift.exporter import qt_markdown
+    from myna.exporter import qt_markdown
 
     assert qt_markdown("- 15. Februar: Start\n1. Echte Liste") == "- 15\\. Februar: Start\n1. Echte Liste"
 
 
 def test_strip_echo():
-    from mitschrift.summarizer import strip_echo
+    from myna.summarizer import strip_echo
 
     body = "Fasse den Inhalt kurz zusammen:\n\n## In einem Satz\nKernaussage."
     assert strip_echo("Fasse den Inhalt kurz zusammen:\n\n## In einem Satz\nX", body) == "## In einem Satz\nX"
@@ -234,7 +234,7 @@ def test_strip_echo():
 
 # ------------------------------------------------------------ Fragen (Q&A)
 def test_answer_short_includes_transcript_and_history():
-    from mitschrift.summarizer import Summarizer
+    from myna.summarizer import Summarizer
 
     llm = FakeLLM()
     captured = {}
@@ -255,7 +255,7 @@ def test_answer_short_includes_transcript_and_history():
 
 
 def test_answer_long_transcript_extracts_per_chunk():
-    from mitschrift.summarizer import Summarizer
+    from myna.summarizer import Summarizer
 
     llm = FakeLLM()
     long_text = "\n".join(f"[00:{i // 60:02d}:{i % 60:02d}] " + "wort " * 40 for i in range(400))
@@ -270,7 +270,7 @@ def test_answer_long_transcript_extracts_per_chunk():
 def test_sysbuffer_pads_and_limits():
     import numpy as np
 
-    from mitschrift.recorder import RATE, _SysBuffer
+    from myna.recorder import RATE, _SysBuffer
 
     b = _SysBuffer()
     b.push(np.ones(50, dtype=np.float32))                     # vor Mikrofon-Start: verworfen
@@ -288,7 +288,7 @@ def test_sysbuffer_pads_and_limits():
 def test_level_scale():
     import numpy as np
 
-    from mitschrift.recorder import _level
+    from myna.recorder import _level
 
     assert _level(np.zeros(100, dtype=np.float32)) == 0.0
     assert 0.9 < _level(np.ones(100, dtype=np.float32)) <= 1.0
@@ -304,7 +304,7 @@ def _speechlike(n, seed):
 
 
 def _run_detector(mic, ref):
-    from mitschrift.recorder import BLOCK, EchoDetector
+    from myna.recorder import BLOCK, EchoDetector
 
     d = EchoDetector()
     for i in range(0, mic.size - BLOCK + 1, BLOCK):

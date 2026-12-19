@@ -1,4 +1,4 @@
-# Verwendete Open-Source-Komponenten
+# Myna – verwendete Open-Source-Komponenten
 
 | Komponente | Zweck | Lizenz |
 |---|---|---|
@@ -11,6 +11,8 @@
 | [Qt for Python / PySide6](https://www.qt.io/qt-for-python) | Oberfläche | LGPL v3 |
 | [PyAV](https://github.com/PyAV-Org/PyAV) / FFmpeg | Audio-/Video-Dekodierung | BSD-3 / LGPL v2.1+ |
 | [ONNX Runtime](https://github.com/microsoft/onnxruntime) | Laufzeit für Silero VAD | MIT |
+| [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) | Laufzeit für die Sprechererkennung | Apache 2.0 |
+| [WeSpeaker](https://github.com/wenet-e2e/wespeaker) ResNet34-Modell (trainiert auf [VoxCeleb](https://www.robots.ox.ac.uk/~vgg/data/voxceleb/)) | Sprechererkennung (Stimmabdrücke) | Code: Apache 2.0, Modell: CC BY 4.0 |
 | [python-docx](https://github.com/python-openxml/python-docx) | Word-Export | MIT |
 | [SoundCard](https://github.com/bastibe/SoundCard) | Audioaufnahme (Mikrofon, Computer-Ton) | BSD-3 |
 | [LiveKit Python SDK](https://github.com/livekit/python-sdks) mit [WebRTC](https://webrtc.org) Audio Processing | Echo-Unterdrückung | Apache 2.0 / BSD-3 |

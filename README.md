@@ -1,13 +1,15 @@
-# Mitschrift
+# Myna
 
-Lokale Transkription und Zusammenfassung nach Vorlagen, vollständig offline.
-Für Windows und macOS (Apple-Chip).
+Lokale Transkription mit Sprechererkennung und Zusammenfassung nach Vorlagen, komplett offline.
+Für Windows, macOS (Apple-Chip und Intel) und Linux.
 
-- **Transkription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (Whisper Large v3 Turbo / Small)
+- **Transkription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (Whisper large-v3-turbo / small)
+- **Sprechererkennung:** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) mit WeSpeaker ResNet34, Stimmproben zum Benennen
 - **Zusammenfassung:** [llama.cpp](https://github.com/ggml-org/llama.cpp) mit Qwen3-Modellen (Apache 2.0)
 - **Oberfläche:** Qt for Python (PySide6)
-- **Aufnahme:** Mikrofon + Computer-Ton (Windows: WASAPI-Loopback, Mac: ScreenCaptureKit-Hilfsprogramm)
-- **Freier Prompt** und **Fragen an das Transkript** (Chat, lokal)
+- **Aufnahme:** Mikrofon + Computer-Ton (Windows: WASAPI-Loopback, Mac: ScreenCaptureKit-Hilfsprogramm,
+  Linux: PulseAudio/PipeWire-Monitor), mit Echo-Unterdrückung (WebRTC AEC3)
+- **Archiv**, **freier Prompt** und **Chatbot** (Fragen an das Transkript, lokal)
 - **Export:** Word, PDF, Markdown, Text
 
 Die Anleitung für Nutzer steht in [docs/ANLEITUNG.md](docs/ANLEITUNG.md).
@@ -19,21 +21,32 @@ Die Anleitung für Nutzer steht in [docs/ANLEITUNG.md](docs/ANLEITUNG.md).
 Die Installer werden **automatisch von GitHub Actions** gebaut. Einen eigenen Mac oder
 Windows-PC zum Bauen brauchst du nicht.
 
-1. Code auf GitHub hochladen (Branch `main`). Jeder Push baut die Installer.
+| System | Datei | Build-Server |
+|---|---|---|
+| Windows 10/11 | `Myna-…-Windows-Setup.exe` (Inno Setup) | `windows-latest` |
+| Mac mit Apple-Chip | `Myna-…-Mac-Apple-Chip.dmg` | `macos-14` |
+| Mac mit Intel-Chip | `Myna-…-Mac-Intel.dmg` | `macos-15-intel` |
+| Linux | `Myna-…-Linux-x86_64.AppImage` | `ubuntu-22.04` |
+
+1. Code auf GitHub hochladen (Branch `main`). Jeder Push baut alle Installer.
    Du findest sie unter **Actions → letzter Lauf → Artifacts** und kannst sie zum Testen herunterladen.
 2. Für eine offizielle Version ein Tag setzen:
    ```bash
    git tag v1.0.0
    git push origin v1.0.0
    ```
-   Daraufhin legt GitHub unter **Releases** einen Entwurf mit beiden Installern an.
+   Daraufhin legt GitHub unter **Releases** einen Entwurf mit allen Installern an.
    Prüfe ihn und klicke auf **Publish**.
-3. Die Download-Links aus dem Release kannst du in deinem Kurs verlinken. Du kannst die
-   Dateien auch herunterladen und direkt auf deiner Kursplattform hochladen.
-   Größe: ca. 200–300 MB pro Installer.
+3. Die Download-Links aus dem Release kannst du in deinem Kurs verlinken. Bei einem privaten
+   Repository sind diese Links nur für dich sichtbar: Lade die Dateien dann herunter und auf
+   deiner Kursplattform hoch. Größe: ca. 250–400 MB pro Installer.
 
-> Die Version für das Programm steht in `mitschrift/config.py` (`APP_VERSION`).
+> Die Version steht in `myna/config.py` (`APP_VERSION`).
 > Bei einem Tag wird automatisch die Tag-Version verwendet.
+
+**Hinweis Mac mit Intel-Chip:** Für Intel-Macs gibt es onnxruntime nur bis Version 1.23
+(`requirements.txt` legt das automatisch fest). llama.cpp läuft dort ohne Metal auf dem Prozessor,
+das Profil „Kompakt“ ist meist die beste Wahl.
 
 ### Warnmeldungen beim Installieren (Code-Signatur)
 
@@ -62,33 +75,36 @@ QT_QPA_PLATFORM=offscreen python -m pytest -q tests
 Selbsttest des gebauten Programms (prüft alle eingebauten Bibliotheken, ohne Modelle):
 
 ```bash
-pyinstaller packaging/mitschrift.spec --noconfirm
-dist/Mitschrift/Mitschrift --selbsttest && cat selbsttest.txt
+pyinstaller packaging/myna.spec --noconfirm
+dist/Myna/Myna --selbsttest && cat selbsttest.txt
 ```
 
 ### Projektaufbau
 
 | Datei/Ordner | Inhalt |
 |---|---|
-| `mitschrift/config.py` | Name, Version, Pfade, Einstellungen |
-| `mitschrift/hardware.py` | Hardware-Erkennung und Profilvorschlag |
-| `mitschrift/models.py` | Modellkatalog und einmaliger Download (einziger Internetzugriff) |
-| `mitschrift/transcriber.py` | Transkription (faster-whisper) |
-| `mitschrift/summarizer.py` | Zusammenfassung nach Vorlage/freiem Prompt und Fragen an das Transkript, mit Aufteilung langer Transkripte |
-| `mitschrift/recorder.py` | Aufnahme Mikrofon + Computer-Ton, Mischung, Komprimierung (M4A) |
-| `packaging/macos/systemaudio/` | Swift-Hilfsprogramm für Computer-Ton auf dem Mac (wird im Workflow kompiliert) |
-| `mitschrift/templates.py` | Vorlagen laden/speichern |
-| `mitschrift/exporter.py` | Export als Word/PDF/Markdown/Text |
-| `mitschrift/gui/` | Oberfläche |
-| `vorlagen/` | Mitgelieferte Vorlagen (werden beim ersten Start nach *Dokumente/Mitschrift/Vorlagen* kopiert) |
+| `myna/config.py` | Name, Version, Hersteller, Pfade, Einstellungen |
+| `myna/hardware.py` | Hardware-Erkennung und Profilvorschlag |
+| `myna/models.py` | Modellkatalog und einmaliger Download (einziger Internetzugriff) |
+| `myna/transcriber.py` | Transkription (faster-whisper), Transkript mit Sprechern |
+| `myna/diarization.py` | Sprechererkennung (Stimm-Merkmale je Abschnitt + Clustering) und Stimmproben |
+| `myna/summarizer.py` | Zusammenfassung nach Vorlage/freiem Prompt und Chatbot, mit Aufteilung langer Transkripte |
+| `myna/archive.py` | Archiv: Einträge speichern, suchen, umbenennen, löschen |
+| `myna/recorder.py` | Aufnahme Mikrofon + Computer-Ton, Echo-Unterdrückung, Komprimierung (M4A) |
+| `myna/player.py` | Abspielen der Stimmproben |
+| `myna/templates.py` | Vorlagen laden/speichern |
+| `myna/exporter.py` | Export als Word/PDF/Markdown/Text |
+| `myna/gui/` | Oberfläche (Seitenleiste, Arbeitsbereich, Archiv, Aufnehmen, Chatbot, Vorlagen, Einstellungen) |
+| `myna/assets/` | Logo, Herstellerlogo, Symbole |
+| `vorlagen/` | Mitgelieferte Vorlagen (werden beim ersten Start nach *Dokumente/Myna/Vorlagen* kopiert) |
 | `models.json` | Welche Modelle in welchem Profil verwendet werden |
-| `packaging/` | PyInstaller, Inno Setup (Windows), DMG (Mac), Icon |
+| `packaging/` | PyInstaller, Inno Setup (Windows), DMG (Mac), AppImage (Linux), Icon, Swift-Hilfsprogramm |
 
 ### Anpassen
 
-- **Programmname:** `APP_NAME` in `mitschrift/config.py`, außerdem in `packaging/mitschrift.spec`,
-  `packaging/windows/installer.iss` und `packaging/macos/build_dmg.sh`.
-- **Icon:** `packaging/icon.png` (1024×1024) durch ein eigenes ersetzen.
+- **Programmname/Hersteller:** `myna/config.py`, außerdem `packaging/myna.spec`,
+  `packaging/windows/installer.iss`, `packaging/macos/build_dmg.sh` und `packaging/linux/build_appimage.sh`.
+- **Logo:** `myna/assets/logo.svg` ändern und `python packaging/make_icon.py` ausführen.
 - **Vorlagen:** Dateien in `vorlagen/` bearbeiten oder ergänzen.
 - **Modelle:** `models.json` bearbeiten. Jedes GGUF-Modell von huggingface.co funktioniert,
   sofern llama.cpp es unterstützt. Für Tests kann eine angepasste `models.json` auch in den
@@ -106,3 +122,5 @@ aus denen dann die Zusammenfassung nach Vorlage geschrieben wird.
 
 Siehe [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md). Alle verwendeten Komponenten
 erlauben die kostenlose Weitergabe, auch im Rahmen eines kostenpflichtigen Kurses.
+Das Modell für die Sprechererkennung steht unter CC BY 4.0 (Namensnennung, steht im
+Fenster „Information → Lizenzen anzeigen“).

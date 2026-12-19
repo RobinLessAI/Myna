@@ -19,7 +19,6 @@ def main() -> None:
     _setup_logging()
 
     from PySide6.QtCore import QTimer
-    from PySide6.QtGui import QIcon
     from PySide6.QtWidgets import QApplication
 
     from .gui.main_window import MainWindow
@@ -32,21 +31,21 @@ def main() -> None:
         from . import selftest
         # Testlauf in einem Wegwerf-Ordner, damit keine echten Benutzerdaten berührt werden
         tmp = tempfile.mkdtemp()
-        os.environ.setdefault("MITSCHRIFT_DATA_DIR", os.path.join(tmp, "data"))
-        os.environ.setdefault("MITSCHRIFT_USER_DIR", os.path.join(tmp, "user"))
+        os.environ.setdefault("MYNA_DATA_DIR", os.path.join(tmp, "data"))
+        os.environ.setdefault("MYNA_USER_DIR", os.path.join(tmp, "user"))
         sys.exit(0 if selftest.run() else 1)
 
     app.setApplicationName(config.APP_NAME)
     app.setApplicationVersion(config.APP_VERSION)
+    app.setOrganizationName(config.APP_AUTHOR)
     app.setStyle("Fusion")
-    for icon in (config.resource_dir() / "icon.png", config.resource_dir() / "packaging" / "icon.png"):
-        if icon.exists():
-            app.setWindowIcon(QIcon(str(icon)))
-            break
+    from .gui import icons, theme
+    theme.apply(app)
+    app.setWindowIcon(icons.logo_icon())
 
     win = MainWindow()
     win.show()
     if len(sys.argv) > 1 and not sys.argv[1].startswith("-"):
-        win._choose_file(sys.argv[1])  # Datei per "Öffnen mit" übergeben
+        win.choose_file(sys.argv[1])  # Datei per "Öffnen mit" übergeben
     QTimer.singleShot(300, win.ensure_setup)
     sys.exit(app.exec())

@@ -65,6 +65,7 @@ class TemplateEditor(QDialog):
         help_lbl.setWordWrap(True)
         help_lbl.setStyleSheet("color:#555")
         self.save_btn = QPushButton("Speichern")
+        self.save_btn.setObjectName("Primary")
         self.save_btn.clicked.connect(self._save)
 
         right = QWidget()

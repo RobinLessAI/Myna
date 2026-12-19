@@ -11,9 +11,16 @@ from platformdirs import user_data_dir, user_documents_dir
 # ---------------------------------------------------------------------------
 # Name und Version – hier anpassen, wenn das Programm umbenannt werden soll.
 # ---------------------------------------------------------------------------
-APP_NAME = "Mitschrift"
+APP_NAME = "Myna"
 APP_VERSION = "1.0.0"
-APP_AUTHOR = "Mitschrift"  # wird für den Datenordner unter Windows verwendet
+APP_AUTHOR = "Robin Weniger"  # wird für den Datenordner unter Windows verwendet
+APP_TAGLINE = "Transkription und Zusammenfassung, komplett offline"
+
+# Herstellerangaben (Fenster „Information“)
+MANUFACTURER = "Robin Weniger, Digitale Weiterbildungen"
+MANUFACTURER_ADDRESS = "Klosterstr. 6, 59457 Werl"
+MANUFACTURER_WEB = "https://www.robinweniger.de"
+MANUFACTURER_MAIL = "kontakt@robinweniger.de"
 
 
 def resource_dir() -> Path:
@@ -29,7 +36,7 @@ def resource_dir() -> Path:
 
 def data_dir() -> Path:
     """Interner Datenordner (Modelle, Einstellungen)."""
-    override = os.environ.get("MITSCHRIFT_DATA_DIR")
+    override = os.environ.get("MYNA_DATA_DIR")
     p = Path(override) if override else Path(user_data_dir(APP_NAME, APP_AUTHOR))
     p.mkdir(parents=True, exist_ok=True)
     return p
@@ -43,7 +50,7 @@ def models_dir() -> Path:
 
 def user_folder() -> Path:
     """Sichtbarer Ordner in 'Dokumente' – hier liegen die Vorlagen."""
-    override = os.environ.get("MITSCHRIFT_USER_DIR")
+    override = os.environ.get("MYNA_USER_DIR")
     p = Path(override) if override else Path(user_documents_dir()) / APP_NAME
     p.mkdir(parents=True, exist_ok=True)
     return p
@@ -51,6 +58,20 @@ def user_folder() -> Path:
 
 def templates_dir() -> Path:
     p = user_folder() / "Vorlagen"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def recordings_dir() -> Path:
+    """Sichtbarer Ordner für Aufnahmen aus dem Programm."""
+    p = user_folder() / "Aufnahmen"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def archive_dir() -> Path:
+    """Interner Ordner mit den Archiv-Einträgen (Transkript, Sprecher, Zusammenfassung)."""
+    p = data_dir() / "archiv"
     p.mkdir(parents=True, exist_ok=True)
     return p
 
@@ -64,6 +85,8 @@ DEFAULT_SETTINGS: dict = {
     "language": "de",           # Sprache der Aufnahme ("auto" = automatisch erkennen)
     "template": "Besprechungsprotokoll",
     "timestamps": True,
+    "speakers": "auto",         # "auto" | "2" … "5" | "off"
+    "sidebar_open": True,
     "last_dir": "",
 }
 

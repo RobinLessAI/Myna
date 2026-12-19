@@ -57,9 +57,7 @@ def list_microphones() -> tuple[list[Microphone], str | None]:
 
 
 def recordings_dir() -> Path:
-    p = config.user_folder() / "Aufnahmen"
-    p.mkdir(parents=True, exist_ok=True)
-    return p
+    return config.recordings_dir()
 
 
 def new_recording_path() -> Path:
@@ -114,7 +112,7 @@ def systemaudio_helper() -> Path | None:
     """Pfad zum macOS-Hilfsprogramm für Computer-Audio (falls vorhanden)."""
     for base in (config.resource_dir(), config.resource_dir() / "build",
                  Path(sys.executable).parent):
-        p = base / "mitschrift-systemaudio"
+        p = base / "myna-systemaudio"
         if p.exists():
             return p
     return None
@@ -360,7 +358,7 @@ class Recorder:
             if line.startswith("ERROR"):
                 self.system_warning = (
                     "Computer-Audio ist nicht freigegeben. Bitte unter Systemeinstellungen → "
-                    "Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme „Mitschrift“ "
+                    "Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme „Myna“ "
                     "erlauben und das Programm neu starten. Es wird nur das Mikrofon aufgenommen."
                     f"\n({line[6:].strip()})")
 
