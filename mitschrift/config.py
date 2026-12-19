@@ -1,0 +1,89 @@
+"""Zentrale Einstellungen, Pfade und gespeicherte Benutzereinstellungen."""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+from platformdirs import user_data_dir, user_documents_dir
+
+# ---------------------------------------------------------------------------
+# Name und Version – hier anpassen, wenn das Programm umbenannt werden soll.
+# ---------------------------------------------------------------------------
+APP_NAME = "Mitschrift"
+APP_VERSION = "1.0.0"
+APP_AUTHOR = "Mitschrift"  # wird für den Datenordner unter Windows verwendet
+
+
+def resource_dir() -> Path:
+    """Ordner mit mitgelieferten Dateien (Vorlagen, models.json).
+
+    Funktioniert sowohl im Entwicklungsmodus als auch im fertigen,
+    mit PyInstaller gebauten Programm.
+    """
+    if getattr(sys, "frozen", False):
+        return Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+    return Path(__file__).resolve().parent.parent
+
+
+def data_dir() -> Path:
+    """Interner Datenordner (Modelle, Einstellungen)."""
+    override = os.environ.get("MITSCHRIFT_DATA_DIR")
+    p = Path(override) if override else Path(user_data_dir(APP_NAME, APP_AUTHOR))
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def models_dir() -> Path:
+    p = data_dir() / "modelle"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def user_folder() -> Path:
+    """Sichtbarer Ordner in 'Dokumente' – hier liegen die Vorlagen."""
+    override = os.environ.get("MITSCHRIFT_USER_DIR")
+    p = Path(override) if override else Path(user_documents_dir()) / APP_NAME
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def templates_dir() -> Path:
+    p = user_folder() / "Vorlagen"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def settings_file() -> Path:
+    return data_dir() / "einstellungen.json"
+
+
+DEFAULT_SETTINGS: dict = {
+    "profile": None,            # "kompakt" | "standard" | "stark" – None = noch nicht eingerichtet
+    "language": "de",           # Sprache der Aufnahme ("auto" = automatisch erkennen)
+    "template": "Besprechungsprotokoll",
+    "timestamps": True,
+    "last_dir": "",
+}
+
+
+def load_settings() -> dict:
+    s = dict(DEFAULT_SETTINGS)
+    try:
+        s.update(json.loads(settings_file().read_text(encoding="utf-8")))
+    except (FileNotFoundError, ValueError):
+        pass
+    return s
+
+
+def save_settings(s: dict) -> None:
+    settings_file().write_text(json.dumps(s, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
+def force_offline() -> None:
+    """Sorgt dafür, dass keine Bibliothek heimlich ins Internet geht."""
+    os.environ["HF_HUB_OFFLINE"] = "1"
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"
+    os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    os.environ["DO_NOT_TRACK"] = "1"

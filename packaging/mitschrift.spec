@@ -1,0 +1,67 @@
+# PyInstaller-Bauanleitung für Windows und macOS.
+# Aufruf aus dem Projektordner:  pyinstaller packaging/mitschrift.spec --noconfirm
+import sys
+from pathlib import Path
+
+from PyInstaller.utils.hooks import collect_all
+
+ROOT = Path(SPECPATH).parent
+APP_NAME = "Mitschrift"
+
+datas = [
+    (str(ROOT / "models.json"), "."),
+    (str(ROOT / "vorlagen"), "vorlagen"),
+    (str(ROOT / "packaging" / "icon.png"), "."),
+]
+binaries = []
+hiddenimports = []
+for pkg in ("faster_whisper", "ctranslate2", "llama_cpp", "av", "onnxruntime", "tokenizers", "docx"):
+    d, b, h = collect_all(pkg)
+    datas += d
+    binaries += b
+    hiddenimports += h
+
+a = Analysis(
+    [str(ROOT / "run.py")],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    excludes=["tkinter", "matplotlib", "torch", "tensorflow", "IPython", "pytest",
+              "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
+              "PySide6.QtQuick", "PySide6.QtQml", "PySide6.QtMultimedia", "PySide6.QtCharts",
+              "PySide6.QtDataVisualization", "PySide6.QtPdf"],
+    noarchive=False,
+)
+pyz = PYZ(a.pure)
+
+icon = str(ROOT / "packaging" / "icon.png")  # PyInstaller wandelt PNG mit Pillow in .ico/.icns um
+
+exe = EXE(
+    pyz, a.scripts, [],
+    exclude_binaries=True,
+    name=APP_NAME,
+    console=False,
+    icon=icon,
+    upx=False,
+)
+coll = COLLECT(exe, a.binaries, a.datas, name=APP_NAME, upx=False)
+
+if sys.platform == "darwin":
+    app = BUNDLE(
+        coll,
+        name=f"{APP_NAME}.app",
+        icon=icon,
+        bundle_identifier="de.mitschrift.app",
+        info_plist={
+            "CFBundleDisplayName": APP_NAME,
+            "CFBundleShortVersionString": "1.0.0",
+            "NSHighResolutionCapable": True,
+            "LSMinimumSystemVersion": "12.0",
+            "CFBundleDocumentTypes": [{
+                "CFBundleTypeName": "Audio/Video",
+                "CFBundleTypeRole": "Viewer",
+                "LSItemContentTypes": ["public.audio", "public.movie"],
+            }],
+        },
+    )
