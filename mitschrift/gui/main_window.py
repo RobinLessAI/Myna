@@ -623,6 +623,7 @@ class MainWindow(QMainWindow):
         self.settings.update(language=self.lang.currentData(), template=self.template_box.currentText(),
                              timestamps=self.ts_check.isChecked(),
                              custom_prompt=self.custom_edit.toPlainText(),
-                             auto_after_recording=self.rec_panel.auto.isChecked())
+                             auto_after_recording=self.rec_panel.auto.isChecked(),
+                             echo_cancel=self.rec_panel.echo.isChecked())
         config.save_settings(self.settings)
         super().closeEvent(e)

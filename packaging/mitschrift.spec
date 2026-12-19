@@ -16,7 +16,7 @@ datas = [
 binaries = []
 hiddenimports = []
 for pkg in ("faster_whisper", "ctranslate2", "llama_cpp", "av", "onnxruntime", "tokenizers", "docx",
-            "soundcard"):
+            "soundcard", "livekit"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b

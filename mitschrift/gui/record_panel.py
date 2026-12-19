@@ -85,6 +85,11 @@ class RecordPanel(QFrame):
         self.meters.hide()
         lay.addWidget(self.meters)
 
+        self.echo_lbl = QLabel("")
+        self.echo_lbl.setStyleSheet("color:#555; font-size:11px;")
+        self.echo_lbl.hide()
+        lay.addWidget(self.echo_lbl)
+
         self.warn = QLabel("")
         self.warn.setWordWrap(True)
         self.warn.setStyleSheet("color:#92400e; background:#fef3c7; border-radius:4px; padding:4px;")
@@ -99,9 +104,14 @@ class RecordPanel(QFrame):
         self.auto = QCheckBox("Danach automatisch transkribieren und zusammenfassen")
         self.auto.setChecked(bool(settings.get("auto_after_recording", True)))
         lay.addWidget(self.auto)
+        self.echo = QCheckBox("Echo-Unterdrückung (automatisch bei Lautsprechern)")
+        self.echo.setToolTip("Erkennt, wenn das Mikrofon den Ton aus den Lautsprechern mit aufnimmt, "
+                             "und rechnet dieses Echo heraus. Mit Kopfhörern bleibt das Mikrofon unverändert.")
+        self.echo.setChecked(bool(settings.get("echo_cancel", True)))
+        lay.addWidget(self.echo)
 
         hint = QLabel("Nimmt Mikrofon <i>und</i> Computer-Ton auf (z. B. Online-Meetings). "
-                      "Tipp: Mit Kopfhörern gibt es kein Echo.<br>"
+                      "Am besten mit Kopfhörern.<br>"
                       "<b>Bitte vorher alle Teilnehmenden um Einverständnis fragen.</b>")
         hint.setWordWrap(True)
         hint.setStyleSheet("color:#666; font-size:11px;")
@@ -152,7 +162,8 @@ class RecordPanel(QFrame):
         mic_id = self.mic_box.currentData()
         self.settings["microphone"] = mic_id
         self.settings["auto_after_recording"] = self.auto.isChecked()
-        rec = recorder.Recorder(mic_id)
+        self.settings["echo_cancel"] = self.echo.isChecked()
+        rec = recorder.Recorder(mic_id, echo_cancel=self.echo.isChecked())
         try:
             rec.start()
         except Exception as e:  # noqa: BLE001
@@ -162,6 +173,8 @@ class RecordPanel(QFrame):
         self.warn.hide()
         self.meters.show()
         self.mic_box.setEnabled(False)
+        self.echo.setEnabled(False)
+        self.echo_lbl.setVisible(self.echo.isChecked())
         self.btn.setText("■  Aufnahme beenden")
         self._style_button(True)
         self.timer.start()
@@ -192,6 +205,8 @@ class RecordPanel(QFrame):
         self.meters.hide()
         self.time_lbl.setText("")
         self.mic_box.setEnabled(True)
+        self.echo.setEnabled(True)
+        self.echo_lbl.hide()
         self.btn.setEnabled(True)
         self.btn.setText("●  Aufnahme starten")
         self._style_button(False)
@@ -204,6 +219,10 @@ class RecordPanel(QFrame):
         self.time_lbl.setText(f"● {s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
         self.mic_meter.setValue(int(r.mic_level * 100))
         self.sys_meter.setValue(int(r.sys_level * 100))
+        if r.echo_cancel:
+            self.echo_lbl.setText("Echo-Unterdrückung: <b>aktiv</b> – Lautsprecher-Echo erkannt"
+                                  if r.echo_active else
+                                  "Echo-Unterdrückung: bereit – kein Echo erkannt")
         if r.system_warning and self.warn.isHidden():
             self.warn.setText(r.system_warning)
             self.warn.show()

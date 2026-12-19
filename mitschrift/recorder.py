@@ -5,6 +5,11 @@
            benötigt die Freigabe „Bildschirm- & Systemaudioaufnahme“.
 - Linux:   Computer-Audio über den PulseAudio/PipeWire-Monitor.
 
+Echo-Unterdrückung: Ohne Kopfhörer nimmt das Mikrofon den Lautsprecherton (die anderen
+Teilnehmenden) ein zweites Mal auf. Da der Computer-Ton getrennt vorliegt, wird er mit der
+WebRTC-Echo-Unterdrückung (AEC3, über das Paket „livekit“) aus dem Mikrofonsignal
+herausgerechnet – genau wie Zoom/Teams es tun –, bevor beide Spuren gemischt werden.
+
 Beide Quellen werden mit 16 kHz mono aufgenommen und fortlaufend gemischt. Das Mikrofon
 gibt den Takt vor; fehlen Daten vom Computer-Audio (z. B. weil gerade nichts abgespielt
 wird), wird mit Stille aufgefüllt. So bleiben beide Spuren auch bei langen Aufnahmen synchron.
@@ -27,7 +32,10 @@ import numpy as np
 from . import config
 
 RATE = 16000
-BLOCK = 1600  # 100 ms
+BLOCK = 1600          # 100 ms
+FRAME = RATE // 100   # 10 ms – Blockgröße der Echo-Unterdrückung
+MIC_DELAY = RATE // 5  # Mikrofon intern um 200 ms verzögern, damit der Computer-Ton
+                       # (Referenz für die Echo-Unterdrückung) sicher vorher eintrifft
 
 
 @dataclass
@@ -142,8 +150,12 @@ class _SysBuffer:
 
 class Recorder:
     def __init__(self, mic_id: str | None, out_path: Path | None = None,
-                 capture_system: bool = True) -> None:
+                 capture_system: bool = True, echo_cancel: bool = True,
+                 debug_dir: Path | None = None) -> None:
         self.mic_id = mic_id
+        self.echo_cancel = echo_cancel
+        self.echo_active = False
+        self.debug_dir = debug_dir  # nur für Tests: einzelne Spuren zusätzlich speichern
         self.out_path = Path(out_path) if out_path else new_recording_path()
         self.capture_system = capture_system
         self.mic_level = 0.0
@@ -157,6 +169,10 @@ class Recorder:
         self._threads: list[threading.Thread] = []
         self._proc: subprocess.Popen | None = None
         self._started = threading.Event()
+        self._debug: dict = {}
+        self._apm = None
+        self._detector = EchoDetector()
+        self._was_using = False
 
     @property
     def seconds(self) -> float:
@@ -205,24 +221,91 @@ class Recorder:
             wav.setnchannels(1)
             wav.setsampwidth(2)
             wav.setframerate(RATE)
+            apm = self._make_echo_canceller() if (self.echo_cancel and self.capture_system) else None
+            self._apm = apm
+            self._detector = EchoDetector()
+            self._was_using = False
+            self._open_debug()
+            pending = np.zeros(0, dtype=np.float32)
             with mic.recorder(samplerate=RATE, channels=1, blocksize=BLOCK) as rec:
                 self._started.set()
                 while not self._stop.is_set():
                     m = _to_mono(rec.record(numframes=BLOCK))
                     self._sys.enabled = True  # ab dem ersten Mikrofon-Block synchron mitschreiben
-                    s = self._sys.pull(m.size)
                     self.mic_level = _level(m)
-                    self.sys_level = _level(s) if self.system_active else 0.0
-                    mix = np.clip(m + s, -1.0, 1.0)
-                    wav.writeframes((mix * 32767).astype("<i2").tobytes())
-                    self.frames += m.size
+                    pending = np.concatenate([pending, m])
+                    while pending.size >= MIC_DELAY + BLOCK:
+                        block, pending = pending[:BLOCK], pending[BLOCK:]
+                        self._process(block, wav, apm)
+                # Rest nach dem Stopp noch verarbeiten (auf volle 10 ms auffüllen)
+                if pending.size:
+                    pad = (-pending.size) % FRAME
+                    self._process(np.concatenate([pending, np.zeros(pad, np.float32)]), wav, apm)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
-            self.error = f"Das Mikrofon konnte nicht gestartet werden: {e}"
+            detail = str(e).strip() or "kein Audiosystem oder Mikrofon gefunden"
+            self.error = f"Das Mikrofon konnte nicht gestartet werden ({detail})."
             self._started.set()
         finally:
             if wav:
                 wav.close()
+            for w in self._debug.values():
+                w.close()
+
+    def _process(self, m: np.ndarray, wav, apm) -> None:
+        """Mischt einen Mikrofon-Block mit dem zeitgleichen Computer-Audio (mit Echo-Unterdrückung)."""
+        s = self._sys.pull(m.size)
+        self.sys_level = _level(s) if self.system_active else 0.0
+        raw = m
+        if apm is not None and self._apm is not None and self.system_active:
+            try:
+                # Die Echo-Unterdrückung läuft immer mit (damit sie eingeschwungen ist), ihr
+                # Ergebnis wird aber nur verwendet, wenn tatsächlich ein Echo erkannt wurde.
+                cleaned = _cancel_echo(apm, m, s)
+                use = self._detector.feed(raw, s)
+                if use != self._was_using:   # weich überblenden (100 ms), kein Knacken
+                    fade = np.linspace(0.0, 1.0, m.size, dtype=np.float32)
+                    if not use:
+                        fade = 1.0 - fade
+                    m = cleaned * fade + raw * (1.0 - fade)
+                else:
+                    m = cleaned if use else raw
+                self._was_using = use
+                self.echo_active = use
+            except Exception:  # noqa: BLE001 – lieber ohne Echo-Unterdrückung weiter aufnehmen
+                traceback.print_exc()
+                self._apm = None
+                self.echo_active = False
+        mix = np.clip(m + s, -1.0, 1.0)
+        wav.writeframes(_pcm16(mix))
+        self.frames += m.size
+        if self._debug:
+            self._debug["mic_roh"].writeframes(_pcm16(raw))
+            self._debug["mic_bereinigt"].writeframes(_pcm16(m))
+            self._debug["computer"].writeframes(_pcm16(s))
+
+    def _make_echo_canceller(self):
+        try:
+            from livekit import rtc
+
+            return rtc.AudioProcessingModule(echo_cancellation=True, high_pass_filter=True)
+        except Exception as e:  # noqa: BLE001
+            traceback.print_exc()
+            self.system_warning = (f"Echo-Unterdrückung nicht verfügbar ({e}). "
+                                   "Bitte Kopfhörer verwenden.")
+            return None
+
+    def _open_debug(self) -> None:
+        self._debug = {}
+        if not self.debug_dir:
+            return
+        Path(self.debug_dir).mkdir(parents=True, exist_ok=True)
+        for name in ("mic_roh", "mic_bereinigt", "computer"):
+            w = wave.open(str(Path(self.debug_dir) / f"{name}.wav"), "wb")
+            w.setnchannels(1)
+            w.setsampwidth(2)
+            w.setframerate(RATE)
+            self._debug[name] = w
 
     # ------------------------------------------------------------------ Computer-Audio
     def _loopback_loop(self) -> None:
@@ -280,6 +363,93 @@ class Recorder:
                     "Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme „Mitschrift“ "
                     "erlauben und das Programm neu starten. Es wird nur das Mikrofon aufgenommen."
                     f"\n({line[6:].strip()})")
+
+
+class EchoDetector:
+    """Erkennt, ob der Computer-Ton über Lautsprecher im Mikrofon landet (Echo).
+
+    Vergleicht laufend die letzten 2 Sekunden von Mikrofon und Computer-Ton per
+    Kreuzkorrelation (Verzögerung 0–500 ms). Taucht der Computer-Ton deutlich im Mikrofon
+    auf, gilt das Echo als erkannt. Nach 15 Sekunden mit Computer-Ton, aber ohne Echo,
+    wird wieder auf das unveränderte Mikrofon umgeschaltet (z. B. Kopfhörer aufgesetzt).
+    """
+
+    WINDOW = 2 * RATE
+    HOP = RATE // 2           # alle 0,5 s prüfen
+    MAX_LAG = RATE // 2       # bis 500 ms Verzögerung (auch Bluetooth-Lautsprecher)
+    ON, OFF = 0.2, 0.1        # Korrelationsschwellen mit Hysterese
+    RELEASE = 15 * RATE       # so lange ohne Echo, bevor wieder abgeschaltet wird
+    MIN_REF_RMS = 10 ** (-45 / 20)
+
+    def __init__(self) -> None:
+        self.mic = np.zeros(0, dtype=np.float32)
+        self.ref = np.zeros(0, dtype=np.float32)
+        self.active = False
+        self.last_corr = 0.0
+        self._since_hop = 0
+        self._quiet_echo = 0
+
+    def feed(self, mic: np.ndarray, ref: np.ndarray) -> bool:
+        keep = self.WINDOW + self.MAX_LAG
+        self.mic = np.concatenate([self.mic, mic])[-self.WINDOW:]
+        self.ref = np.concatenate([self.ref, ref])[-keep:]
+        self._since_hop += mic.size
+        if self._since_hop >= self.HOP and self.mic.size >= self.WINDOW and self.ref.size >= keep:
+            self._since_hop = 0
+            self._check()
+        return self.active
+
+    def _check(self) -> None:
+        if np.sqrt(np.mean(self.ref ** 2)) < self.MIN_REF_RMS:
+            return  # kein Computer-Ton -> keine Aussage möglich
+        c = self.correlation(self.mic, self.ref, self.MAX_LAG)
+        self.last_corr = c
+        if c >= self.ON:
+            self.active = True
+            self._quiet_echo = 0
+        elif c < self.OFF:
+            self._quiet_echo += self.HOP
+            if self._quiet_echo >= self.RELEASE:
+                self.active = False
+
+    @staticmethod
+    def correlation(mic: np.ndarray, ref: np.ndarray, max_lag: int) -> float:
+        """Max. normierte Kreuzkorrelation; ref ist max_lag Samples länger (ältere Werte vorn)."""
+        n = mic.size
+        mic = mic - mic.mean()
+        ref = ref - ref.mean()
+        size = 1 << int(np.ceil(np.log2(n + ref.size)))
+        xc = np.fft.irfft(np.fft.rfft(ref, size) * np.conj(np.fft.rfft(mic, size)), size)
+        # Verschiebung k: mic[t] ~ ref[t + k]; k = max_lag entspricht 0 ms Verzögerung
+        lags = xc[: max_lag + 1]
+        # Energie des jeweils passenden ref-Ausschnitts
+        csum = np.concatenate([[0.0], np.cumsum(ref.astype(np.float64) ** 2)])
+        ks = np.arange(max_lag + 1)
+        ref_energy = csum[ks + n] - csum[ks]
+        denom = np.sqrt(ref_energy * float(np.sum(mic.astype(np.float64) ** 2))) + 1e-12
+        return float(np.max(np.abs(lags) / denom))
+
+
+def _pcm16(x: np.ndarray) -> bytes:
+    return (np.clip(x, -1.0, 1.0) * 32767).astype("<i2").tobytes()
+
+
+def _cancel_echo(apm, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
+    """Entfernt den Lautsprecherton (ref) aus dem Mikrofonsignal – in 10-ms-Schritten."""
+    from livekit import rtc
+
+    mi = (np.clip(mic, -1.0, 1.0) * 32767).astype(np.int16)
+    ri = (np.clip(ref, -1.0, 1.0) * 32767).astype(np.int16)
+    out = np.empty_like(mi)
+    for i in range(0, mi.size - FRAME + 1, FRAME):
+        apm.process_reverse_stream(rtc.AudioFrame(bytearray(ri[i:i + FRAME].tobytes()), RATE, 1, FRAME))
+        frame = rtc.AudioFrame(bytearray(mi[i:i + FRAME].tobytes()), RATE, 1, FRAME)
+        apm.process_stream(frame)
+        out[i:i + FRAME] = np.frombuffer(frame.data, dtype=np.int16)
+    rest = mi.size % FRAME
+    if rest:
+        out[-rest:] = mi[-rest:]
+    return out.astype(np.float32) / 32768.0
 
 
 def compress(wav_path: Path) -> Path:

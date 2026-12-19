@@ -8,4 +8,6 @@ psutil>=5.9
 platformdirs>=4.0
 requests>=2.31
 soundcard>=0.4.5
+# WebRTC-Echo-Unterdrückung (AEC3)
+livekit>=1.0
 numpy

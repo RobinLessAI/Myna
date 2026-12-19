@@ -104,7 +104,19 @@ def run(out_file: str = "selbsttest.txt") -> bool:
         return f"{out.stat().st_size} Bytes"
 
     check("Audio-Dekodierung (PyAV)", audio)
+    def aec():
+        import numpy as np
+
+        from . import recorder
+        from livekit import rtc
+        apm = rtc.AudioProcessingModule(echo_cancellation=True, high_pass_filter=True)
+        x = (np.sin(np.arange(1600) / 5) * 0.3).astype(np.float32)
+        out = recorder._cancel_echo(apm, x, x)
+        assert out.shape == x.shape
+        return "WebRTC AEC3 (livekit)"
+
     check("Audioaufnahme", audio_rec)
+    check("Echo-Unterdrückung", aec)
     check("Aufnahme komprimieren (M4A)", m4a)
     check("Sprach-Erkennung (VAD/onnxruntime)", vad)
     check("Transkriptions-Laufzeit", ct2)

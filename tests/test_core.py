@@ -292,3 +292,49 @@ def test_level_scale():
 
     assert _level(np.zeros(100, dtype=np.float32)) == 0.0
     assert 0.9 < _level(np.ones(100, dtype=np.float32)) <= 1.0
+
+
+# ------------------------------------------------------------ Echo-Erkennung
+def _speechlike(n, seed):
+    import numpy as np
+
+    rng = np.random.default_rng(seed)
+    env = np.repeat(rng.uniform(0, 1, n // 800 + 1), 800)[:n] ** 2   # Silben-Hüllkurve
+    return (rng.standard_normal(n) * env * 0.3).astype(np.float32)
+
+
+def _run_detector(mic, ref):
+    from mitschrift.recorder import BLOCK, EchoDetector
+
+    d = EchoDetector()
+    for i in range(0, mic.size - BLOCK + 1, BLOCK):
+        d.feed(mic[i:i + BLOCK], ref[i:i + BLOCK])
+    return d
+
+
+def test_echo_detector_finds_delayed_echo():
+    import numpy as np
+
+    ref = _speechlike(16000 * 6, 1)
+    delay = int(0.12 * 16000)                     # 120 ms Lautsprecher->Mikrofon
+    mic = np.concatenate([np.zeros(delay, np.float32), 0.4 * ref[:-delay]])
+    mic += 0.01 * np.random.default_rng(9).standard_normal(mic.size).astype(np.float32)
+    d = _run_detector(mic, ref)
+    assert d.active and d.last_corr > 0.8
+
+
+def test_echo_detector_ignores_unrelated_mic():
+    ref = _speechlike(16000 * 6, 1)
+    mic = _speechlike(16000 * 6, 2)               # Kopfhörer: nur eigene Stimme
+    d = _run_detector(mic, ref)
+    assert not d.active and d.last_corr < 0.1
+
+
+def test_echo_detector_double_talk():
+    import numpy as np
+
+    ref = _speechlike(16000 * 6, 1)
+    delay = int(0.06 * 16000)
+    echo = np.concatenate([np.zeros(delay, np.float32), 0.5 * ref[:-delay]])
+    mic = echo + _speechlike(16000 * 6, 3)        # Echo + eigene Stimme gleichzeitig
+    assert _run_detector(mic, ref).active

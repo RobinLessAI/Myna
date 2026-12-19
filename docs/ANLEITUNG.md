@@ -79,9 +79,13 @@ Rechts oben findest du den Bereich **Aufnahme**:
 > ⚠️ **Rechtlicher Hinweis:** Gespräche dürfen nur mit Einverständnis aller Beteiligten
 > aufgezeichnet werden (in Deutschland § 201 StGB). Frage zu Beginn kurz nach.
 
-> 🎧 **Tipp: Kopfhörer verwenden.** Ohne Kopfhörer nimmt das Mikrofon den Ton aus den
-> Lautsprechern noch einmal auf. Die Stimmen der anderen sind dann doppelt (leicht verhallt)
-> in der Aufnahme. Mit Kopfhörern passiert das nicht.
+> 🎧 **Am besten mit Kopfhörern.** Ohne Kopfhörer nimmt das Mikrofon den Ton aus den
+> Lautsprechern ein zweites Mal auf – die Stimmen der anderen wären doppelt (verhallt) in
+> der Aufnahme. Dagegen hilft die **Echo-Unterdrückung** (standardmäßig eingeschaltet):
+> Sie erkennt automatisch, wenn Lautsprecher-Echo im Mikrofon landet, und rechnet es heraus –
+> so wie Zoom oder Teams es tun. Mit Kopfhörern bleibt dein Mikrofon unverändert.
+> Grenzen: In den ersten Sekunden einer Aufnahme kann noch etwas Echo enthalten sein, und
+> wenn mehrere gleichzeitig sprechen, wird die Transkription an diesen Stellen ungenauer.
 
 **Mac:** Beim ersten Start einer Aufnahme fragt macOS nach zwei Berechtigungen:
 **Mikrofon** und **Bildschirm- & Systemaudioaufnahme** (wird für den Computer-Ton benötigt –
