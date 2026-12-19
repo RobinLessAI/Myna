@@ -157,6 +157,7 @@ class Recorder:
         self.out_path = Path(out_path) if out_path else new_recording_path()
         self.capture_system = capture_system
         self.mic_level = 0.0
+        self.mic_peak = 0.0      # höchster Mikrofonpegel bisher (erkennt ein stummes Mikrofon)
         self.sys_level = 0.0
         self.frames = 0
         self.error: str | None = None          # schwerer Fehler (Aufnahme unmöglich)
@@ -231,6 +232,7 @@ class Recorder:
                     m = _to_mono(rec.record(numframes=BLOCK))
                     self._sys.enabled = True  # ab dem ersten Mikrofon-Block synchron mitschreiben
                     self.mic_level = _level(m)
+                    self.mic_peak = max(self.mic_peak, self.mic_level)
                     pending = np.concatenate([pending, m])
                     while pending.size >= MIC_DELAY + BLOCK:
                         block, pending = pending[:BLOCK], pending[BLOCK:]

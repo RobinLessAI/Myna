@@ -52,13 +52,21 @@ def install_defaults(force: bool = False) -> None:
     src = config.resource_dir() / "vorlagen"
     dst = config.templates_dir()
     marker = dst / ".installiert"
-    if marker.exists() and not force:
+    try:
+        installed = [ln.strip() for ln in marker.read_text(encoding="utf-8").splitlines() if ln.strip()]
+    except OSError:
+        installed = []
+    if not force and installed[:1] == [config.APP_VERSION]:
         return
+    # Erster Start oder neue Programmversion: fehlende Vorlagen ergänzen. Vorlagen, die schon einmal
+    # installiert waren und vom Benutzer gelöscht wurden, kommen nicht zurück.
+    known = set(installed[1:]) if installed else set()
     for f in sorted(src.glob("*.md")):
         target = dst / f.name
-        if not target.exists() or force:
+        if force or (not target.exists() and f.name not in known):
             shutil.copyfile(f, target)
-    marker.write_text(config.APP_VERSION, encoding="utf-8")
+        known.add(f.name)
+    marker.write_text("\n".join([config.APP_VERSION, *sorted(known)]), encoding="utf-8")
 
 
 def load_all() -> list[Template]:

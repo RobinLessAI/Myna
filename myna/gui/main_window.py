@@ -1,8 +1,11 @@
 """Hauptfenster: Seitenleiste + Seiten. Hält den Zustand und verbindet Oberfläche und Hintergrund-Arbeit."""
 from __future__ import annotations
 
+import os
+import shutil
 import subprocess
 import sys
+import traceback
 from dataclasses import asdict
 from pathlib import Path
 
@@ -68,6 +71,8 @@ class MainWindow(QMainWindow):
         self.summary_md = ""
         self.summary_label = ""
         self._pending: archive.Entry | None = None
+        self._prev_summary: tuple[str, str] | None = None   # wird bei Abbruch wiederhergestellt
+        self._summary_done = False
         self._run_template_label = ""
         self._summary_dirty = False
         self._summ = None                  # geladenes Sprachmodell (wird weiterverwendet)
@@ -159,6 +164,8 @@ class MainWindow(QMainWindow):
             self.templates_view.refresh()
         elif page == "chat":
             self.chat.refresh()
+        elif page == "record":
+            self.record.sync()
         elif page == "work":
             self.work.refresh()
 
@@ -168,12 +175,15 @@ class MainWindow(QMainWindow):
 
     @property
     def recording(self) -> bool:
-        return self.record.recording if hasattr(self, "record") else False
+        return self.record.active if hasattr(self, "record") else False
 
     # ============================================================ Dokument
     def _reset_doc(self) -> None:
         self._stop_playback()
         self._flush_summary_edit()
+        if self._save_timer.isActive():     # noch nicht gespeicherte Sprechernamen
+            self._save_timer.stop()
+            self._save_entry()
         self.entry = None
         self.file = None
         self.file_owned = False
@@ -228,7 +238,12 @@ class MainWindow(QMainWindow):
         self.entry = e
         self.file = e.source or None
         self.file_owned = e.owned_audio
-        self.transcript = e.get_transcript()
+        try:
+            self.transcript = e.get_transcript()
+        except Exception:  # noqa: BLE001 – beschädigter Eintrag
+            traceback.print_exc()
+            self.transcript = None
+            self.toast("⚠  Das Transkript dieses Eintrags ist beschädigt.")
         self.summary_md = e.summary_md
         self.summary_label = e.summary_template
         self.phase = "done" if self.transcript else "idle"
@@ -264,10 +279,19 @@ class MainWindow(QMainWindow):
         if self.entry:
             if self.transcript:
                 self.entry.set_transcript(self.transcript)
-            archive.save(self.entry)
+            self._archive_save(self.entry)
             for i, e in enumerate(self.entries):
                 if e.id == self.entry.id:
                     self.entries[i] = self.entry
+
+    def _archive_save(self, e: archive.Entry) -> bool:
+        try:
+            archive.save(e)
+            return True
+        except OSError as err:
+            traceback.print_exc()
+            self.toast(f"⚠  Konnte nicht im Archiv speichern ({err.strerror or err}). Ist die Festplatte voll?")
+            return False
 
     # ======================================================== Einstellungen
     def set_option(self, key: str, value) -> None:
@@ -298,6 +322,7 @@ class MainWindow(QMainWindow):
         if sel != CUSTOM and sel not in {t.name for t in all_t}:
             sel = all_t[0].name if all_t else CUSTOM
             self.settings["template"] = sel
+            config.save_settings(self.settings)
         fill_templates(self.work.tpl, all_t, sel)
         fill_templates(self.work.sum_tpl, all_t, sel)
 
@@ -416,6 +441,7 @@ class MainWindow(QMainWindow):
         samples_dir = None
         if transcribe:
             self.release_llm()   # Arbeitsspeicher für die Transkription freimachen
+            self._prev_summary = None
             self._pending = archive.new_entry(self.file, self.file_owned)
             samples_dir = self._pending.samples_dir
             self.transcript = None
@@ -429,12 +455,14 @@ class MainWindow(QMainWindow):
             self.seg = "tr"
             self.phase = "tr"
         else:
+            self._prev_summary = (self.summary_md, self.summary_label)
             self.summary_md = ""
             self.work.show_summary("")
             self.seg = "sum"
             self.phase = "sum"
         self._run_template_label = label
         self._summary_dirty = False
+        self._summary_done = False
 
         timestamps = bool(self.settings.get("timestamps", True))
         w = PipelineWorker(
@@ -495,7 +523,7 @@ class MainWindow(QMainWindow):
             e.summary_md, e.summary_template, e.summary_names = "", "", []
             self.entry = e
             self._pending = None
-            archive.save(e)
+            self._archive_save(e)
             self.entries = [x for x in self.entries if x.id != e.id]
             self.entries.insert(0, e)
             self.sidebar.set_recents(self.entries)
@@ -524,6 +552,7 @@ class MainWindow(QMainWindow):
 
     def _on_summary(self, md: str) -> None:
         self._render_timer.stop()
+        self._summary_done = True
         self.summary_md = md
         self.summary_label = self._run_template_label
         self.work.show_summary(md)
@@ -540,11 +569,17 @@ class MainWindow(QMainWindow):
         kind = self.worker_kind
         self.worker, self.worker_kind = None, None
         if self._pending is not None:   # abgebrochen, bevor das Transkript fertig war
-            import shutil
             shutil.rmtree(self._pending.folder, ignore_errors=True)
             self._pending = None
             self.live_lines = []
         if kind == "pipeline":
+            self._render_timer.stop()
+            if not self._summary_done:
+                # abgebrochen oder Fehler: halbe Zusammenfassung verwerfen, vorherige wiederherstellen
+                self.summary_md, self.summary_label = self._prev_summary or ("", "")
+                if self.seg == "sum" and not self.summary_md:
+                    self.seg = "tr"
+            self._prev_summary = None
             self.phase = "done" if self.transcript else "idle"
             self.work.show_summary(self.summary_md)
         self.progress = 0.0
@@ -578,8 +613,11 @@ class MainWindow(QMainWindow):
         if self.transcript is None:
             self.chat.on_aborted("Es gibt noch kein Transkript.")
             return
-        if self.busy or self.recording or not self.ensure_setup():
-            self.chat.on_aborted("Nicht möglich, solange eine andere Verarbeitung läuft.")
+        if self.busy or self.recording:
+            self.chat.on_aborted("Nicht möglich, solange eine Aufnahme oder Verarbeitung läuft.")
+            return
+        if not self.ensure_setup():
+            self.chat.on_aborted("Die KI-Modelle sind noch nicht eingerichtet.")
             return
         text = self.transcript.text(True)
         w = AskWorker(self.get_summarizer(), text, question, history, self)
@@ -598,6 +636,9 @@ class MainWindow(QMainWindow):
         self.refresh_all()
 
     def _on_recording_saved(self, path: str) -> None:
+        if self.busy:   # sollte nicht vorkommen – dann nur Bescheid geben, nichts überschreiben
+            self.toast(f"Aufnahme gespeichert: {Path(path).name} (Ordner Dokumente › Myna › Aufnahmen)")
+            return
         self._reset_doc()
         self.file = path
         self.file_owned = True
@@ -892,7 +933,12 @@ class MainWindow(QMainWindow):
                 e.ignore()
                 return
             self.worker.cancel()
-            self.worker.wait(10000)
+            self.setWindowTitle(f"{config.APP_NAME} – wird beendet …")
+            QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+            stopped = self.worker.wait(30000)
+            QGuiApplication.restoreOverrideCursor()
+        else:
+            stopped = True
         self.player.stop()
         self._flush_summary_edit()
         if self._save_timer.isActive():
@@ -900,3 +946,7 @@ class MainWindow(QMainWindow):
             self._save_entry()
         config.save_settings(self.settings)
         super().closeEvent(e)
+        if not stopped:
+            # Die KI-Bibliothek reagiert nicht auf den Abbruch: Alles ist gespeichert, also hart beenden,
+            # statt beim Aufräumen des noch laufenden Threads abzustürzen.
+            os._exit(0)

@@ -197,6 +197,7 @@ class Sidebar(QFrame):
             inner.setContentsMargins(10, 6, 10, 6)
             inner.setSpacing(0)
             n = QLabel(elide(name, b, OPEN_W - 60))
+            n.setTextFormat(Qt.PlainText)   # Dateinamen nie als HTML deuten
             n.setStyleSheet("font-size:13px; background:transparent;")
             w = QLabel(when)
             w.setStyleSheet(f"font-size:11px; color:{theme.MUTED}; background:transparent;")

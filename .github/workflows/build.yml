@@ -83,7 +83,7 @@ jobs:
         env:
           CMAKE_ARGS: "-DGGML_NATIVE=OFF -DGGML_AVX=ON -DGGML_AVX2=ON -DGGML_FMA=ON -DGGML_F16C=ON"
           FORCE_CMAKE: "1"
-        run: pip install --no-cache-dir llama-cpp-python
+        run: pip install --no-cache-dir llama-cpp-python==0.3.38
 
       - name: llama-cpp-python bauen (Mac)
         if: runner.os == 'macOS'
@@ -91,7 +91,7 @@ jobs:
           CMAKE_ARGS: ${{ matrix.llama_args }}
           FORCE_CMAKE: "1"
           MACOSX_DEPLOYMENT_TARGET: "12.0"
-        run: pip install --no-cache-dir llama-cpp-python
+        run: pip install --no-cache-dir llama-cpp-python==0.3.38
 
       - name: Weitere Abhängigkeiten
         run: pip install -r requirements.txt pyinstaller pillow
@@ -128,7 +128,11 @@ jobs:
         run: |
           mkdir -p build
           python -c "from PIL import Image; Image.open('packaging/icon.png').save('build/icon.ico', sizes=[(16,16),(32,32),(48,48),(64,64),(128,128),(256,256)])"
-          "/c/Program Files (x86)/Inno Setup 6/ISCC.exe" "//DAppVersion=$APP_VERSION" packaging/windows/installer.iss
+          ISCC="/c/Program Files (x86)/Inno Setup 6/ISCC.exe"
+          if [ ! -f "$ISCC" ]; then
+            choco install innosetup -y --no-progress
+          fi
+          "$ISCC" "//DAppVersion=$APP_VERSION" packaging/windows/installer.iss
 
       - name: Mac-DMG erstellen
         if: runner.os == 'macOS'

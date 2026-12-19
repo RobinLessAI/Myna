@@ -94,14 +94,24 @@ DEFAULT_SETTINGS: dict = {
 def load_settings() -> dict:
     s = dict(DEFAULT_SETTINGS)
     try:
-        s.update(json.loads(settings_file().read_text(encoding="utf-8")))
-    except (FileNotFoundError, ValueError):
+        data = json.loads(settings_file().read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            s.update(data)
+    except (OSError, ValueError):
         pass
     return s
 
 
 def save_settings(s: dict) -> None:
-    settings_file().write_text(json.dumps(s, indent=2, ensure_ascii=False), encoding="utf-8")
+    """Speichert atomar: Ein Absturz beim Schreiben hinterlässt nie eine halbe Datei."""
+    target = settings_file()
+    tmp = target.with_name(target.name + ".tmp")
+    try:
+        tmp.write_text(json.dumps(s, indent=2, ensure_ascii=False), encoding="utf-8")
+        os.replace(tmp, target)
+    except OSError:
+        import traceback
+        traceback.print_exc()   # z. B. Festplatte voll – Programm läuft trotzdem weiter
 
 
 def force_offline() -> None:

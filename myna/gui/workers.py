@@ -1,6 +1,7 @@
 """Hintergrund-Threads, damit die Oberfläche während der Arbeit bedienbar bleibt."""
 from __future__ import annotations
 
+import copy
 import threading
 import traceback
 
@@ -50,6 +51,8 @@ def _friendly_download_error(e: Exception) -> str:
     if "ConnectionError" in name or "Timeout" in name or "NameResolution" in msg:
         return ("Keine Verbindung zum Download-Server (huggingface.co).\n"
                 "Bitte Internetverbindung prüfen und erneut versuchen.")
+    if isinstance(e, models.NotEnoughSpace) or "beschädigt" in msg:
+        return msg
     if "No space" in msg or "Errno 28" in msg:
         return "Nicht genug Speicherplatz auf der Festplatte."
     return f"Download fehlgeschlagen: {msg}"
@@ -109,7 +112,8 @@ class PipelineWorker(QThread):
 
                 tr = transcriber.transcribe(self.audio_path, models.whisper_path(self.profile.whisper_key),
                                             self.language, on_seg, self.cancel_event)
-                self.transcript_ready.emit(tr)
+                # Kopie an die Oberfläche: Die Sprecher werden hier im Hintergrund nachgetragen
+                self.transcript_ready.emit(copy.deepcopy(tr))
 
                 if diarize and tr.segments:
                     self.status.emit("Sprecher werden erkannt …")
@@ -122,9 +126,16 @@ class PipelineWorker(QThread):
                     try:
                         d = diarization.diarize(self.audio_path, tr.segments, models.speaker_path(),
                                                 self.samples_dir, num, on_spk, self.cancel_event)
-                        for seg, lab in zip(tr.segments, d.labels):
-                            seg.speaker = lab
-                        self.speakers_ready.emit(tr, d.samples)
+                        if d.num_speakers >= 2 or num:
+                            for seg, lab in zip(tr.segments, d.labels):
+                                seg.speaker = lab
+                            self.speakers_ready.emit(copy.deepcopy(tr), d.samples)
+                        else:
+                            # nur eine Stimme (z. B. Vortrag): keine „Sprecher 1:“-Beschriftung
+                            if self.samples_dir:
+                                import shutil
+                                shutil.rmtree(self.samples_dir, ignore_errors=True)
+                            self.status.emit("Eine Person erkannt")
                     except diarization.Cancelled:
                         raise transcriber.Cancelled()
                     except Exception:  # noqa: BLE001 – Transkript bleibt auch ohne Sprecher nutzbar

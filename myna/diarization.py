@@ -70,19 +70,21 @@ def cluster(emb: np.ndarray, threshold: float = THRESHOLD, num_speakers: int | N
         return []
     if n == 1:
         return [0]
-    sim = emb @ emb.T
+    sim = (emb @ emb.T).astype(np.float32)
     np.fill_diagonal(sim, -np.inf)
     sizes = np.ones(n)
-    active = np.ones(n, dtype=bool)
     members: list[list[int]] = [[i] for i in range(n)]
+    # Je Zeile den besten Partner merken: so bleibt auch eine mehrstündige Aufnahme
+    # (Tausende Abschnitte) schnell, statt bei jedem Schritt die ganze Matrix zu durchsuchen.
+    best_j = np.argmax(sim, axis=1)
+    best_v = sim[np.arange(n), best_j]
     groups = n
     target = max(1, num_speakers) if num_speakers else 1
     while groups > target:
-        masked = np.where(active[:, None] & active[None, :], sim, -np.inf)
-        idx = int(np.argmax(masked))
-        a, b = divmod(idx, n)
-        best = masked[a, b]
-        if not num_speakers and best < threshold:
+        a = int(np.argmax(best_v))
+        b = int(best_j[a])
+        best = best_v[a]
+        if best == -np.inf or (not num_speakers and best < threshold):
             break
         # Average Linkage: neue Ähnlichkeit = gewichteter Mittelwert
         new = (sim[a] * sizes[a] + sim[b] * sizes[b]) / (sizes[a] + sizes[b])
@@ -92,10 +94,20 @@ def cluster(emb: np.ndarray, threshold: float = THRESHOLD, num_speakers: int | N
         sim[b, :] = -np.inf
         sim[:, b] = -np.inf
         sizes[a] += sizes[b]
-        active[b] = False
         members[a] += members[b]
         members[b] = []
+        best_v[b] = -np.inf
         groups -= 1
+        # Zeilen, deren bester Partner a oder b war, neu bestimmen; alle anderen nur mit a vergleichen
+        stale = np.flatnonzero((best_j == a) | (best_j == b))
+        stale = stale[best_v[stale] != -np.inf]
+        better = new > best_v
+        better[b] = better[a] = False
+        best_j[better] = a
+        best_v[better] = new[better]
+        for i in set(stale.tolist()) | {a}:
+            j = int(np.argmax(sim[i]))
+            best_j[i], best_v[i] = j, sim[i, j]
     # zu viele Gruppen (automatisch): die kleinsten den ähnlichsten großen zuordnen
     clusters = [m for m in members if m]
     if not num_speakers and len(clusters) > max_speakers:

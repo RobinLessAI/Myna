@@ -1,6 +1,7 @@
 """Seite „Aufnehmen“: Mikrofon + Computer-Ton aufnehmen (z. B. Online-Meetings)."""
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -128,12 +129,12 @@ class RecordView(QWidget):
 
         self.auto = QCheckBox("Danach automatisch transkribieren und zusammenfassen")
         self.auto.setChecked(bool(self.settings.get("auto_after_recording", True)))
-        self.auto.toggled.connect(lambda on: self.settings.__setitem__("auto_after_recording", on))
+        self.auto.toggled.connect(lambda on: ctrl.set_option("auto_after_recording", on))
         self.echo = QCheckBox("Echo-Unterdrückung (automatisch bei Lautsprechern)")
         self.echo.setToolTip("Erkennt, wenn das Mikrofon den Ton aus den Lautsprechern mit aufnimmt, und rechnet "
                              "dieses Echo heraus. Mit Kopfhörern bleibt das Mikrofon unverändert.")
         self.echo.setChecked(bool(self.settings.get("echo_cancel", True)))
-        self.echo.toggled.connect(lambda on: self.settings.__setitem__("echo_cancel", on))
+        self.echo.toggled.connect(lambda on: ctrl.set_option("echo_cancel", on))
         bl.addWidget(self.auto)
         bl.addWidget(self.echo)
         note = label("Bitte vorher alle Teilnehmenden um Einverständnis fragen. Am besten mit Kopfhörern "
@@ -150,6 +151,18 @@ class RecordView(QWidget):
     @property
     def recording(self) -> bool:
         return self.rec is not None
+
+    @property
+    def active(self) -> bool:
+        """Aufnahme läuft oder wird gerade gespeichert (dann darf nichts anderes starten)."""
+        return self.rec is not None or self._compress is not None
+
+    def sync(self) -> None:
+        """Häkchen an die Einstellungen anpassen (können auch unter „Einstellungen“ geändert werden)."""
+        for box, key in ((self.auto, "auto_after_recording"), (self.echo, "echo_cancel")):
+            box.blockSignals(True)
+            box.setChecked(bool(self.settings.get(key, True)))
+            box.blockSignals(False)
 
     def _style_button(self) -> None:
         on = self.recording
@@ -262,9 +275,18 @@ class RecordView(QWidget):
             text = "Echo-Unterdrückung aktiv – Lautsprecher-Echo erkannt" if active else \
                 "Echo-Unterdrückung bereit – kein Echo erkannt"
             self.echo_lbl.setText(f"<span style='color:{color}; background:{bg}; font-size:12px'>&nbsp;{text}&nbsp;</span>")
-        if r.system_warning and self.warn.isHidden():
-            self.warn.setText(r.system_warning)
+        warning = r.system_warning
+        if not warning and r.seconds > 8 and r.mic_peak < 0.05:
+            warning = ("Das Mikrofon liefert keinen Ton. Ist es stummgeschaltet oder das falsche Mikrofon gewählt? "
+                       + ("Auf dem Mac: Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → „Myna“ erlauben."
+                          if sys.platform == "darwin" else
+                          "Unter Windows: Einstellungen → Datenschutz → Mikrofon → Desktop-Apps den Zugriff erlauben."
+                          if sys.platform == "win32" else ""))
+        if warning and (self.warn.isHidden() or self.warn.text() != warning):
+            self.warn.setText(warning)
             self.warn.show()
+        elif not warning and r.seconds > 8 and not self.warn.isHidden():
+            self.warn.hide()
         if r.error:
             self.stop()
             QMessageBox.critical(self, "Aufnahme", r.error)
