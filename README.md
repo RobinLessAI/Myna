@@ -14,6 +14,12 @@ Für Windows, macOS (Apple-Chip und Intel) und Linux.
 
 Die Anleitung für Nutzer steht in [docs/ANLEITUNG.md](docs/ANLEITUNG.md).
 
+![Sprecher benennen](docs/screenshots/sprecher.png)
+
+| Start | Zusammenfassung | Archiv |
+|---|---|---|
+| ![](docs/screenshots/start.png) | ![](docs/screenshots/zusammenfassung.png) | ![](docs/screenshots/archiv.png) |
+
 ---
 
 ## Installer bauen und veröffentlichen
