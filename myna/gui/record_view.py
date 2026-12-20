@@ -209,7 +209,8 @@ class RecordView(QWidget):
     def start(self) -> None:
         mic_id = self.mic_box.currentData()
         self.settings["microphone"] = mic_id
-        rec = recorder.Recorder(mic_id, echo_cancel=self.echo.isChecked())
+        mic_name = self.mic_box.currentText() if mic_id is not None else None
+        rec = recorder.Recorder(mic_id, echo_cancel=self.echo.isChecked(), mic_name=mic_name)
         try:
             rec.start()
         except Exception as e:  # noqa: BLE001

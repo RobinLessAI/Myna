@@ -56,6 +56,25 @@ def list_microphones() -> tuple[list[Microphone], str | None]:
     return mics, default
 
 
+def open_microphone(sc, mic_id: str | None, mic_name: str | None = None):
+    """Mikrofon zur gespeicherten ID finden.
+
+    Die IDs werden als Text gespeichert, auf dem Mac sind es aber Zahlen (CoreAudio) –
+    deshalb wird selbst verglichen statt sc.get_microphone(id) zu benutzen. Ist das Gerät
+    nicht mehr da (abgesteckt, neue ID nach Neustart), wird der Name und zuletzt das
+    Standard-Mikrofon versucht.
+    """
+    if mic_id is not None or mic_name:
+        mics = sc.all_microphones(include_loopback=False)
+        for m in mics:
+            if mic_id is not None and str(m.id) == str(mic_id):
+                return m
+        for m in mics:
+            if mic_name and m.name == mic_name:
+                return m
+    return sc.default_microphone()
+
+
 def recordings_dir() -> Path:
     return config.recordings_dir()
 
@@ -149,8 +168,9 @@ class _SysBuffer:
 class Recorder:
     def __init__(self, mic_id: str | None, out_path: Path | None = None,
                  capture_system: bool = True, echo_cancel: bool = True,
-                 debug_dir: Path | None = None) -> None:
+                 debug_dir: Path | None = None, mic_name: str | None = None) -> None:
         self.mic_id = mic_id
+        self.mic_name = mic_name
         self.echo_cancel = echo_cancel
         self.echo_active = False
         self.debug_dir = debug_dir  # nur für Tests: einzelne Spuren zusätzlich speichern
@@ -215,7 +235,7 @@ class Recorder:
         try:
             import soundcard as sc
 
-            mic = sc.get_microphone(self.mic_id) if self.mic_id else sc.default_microphone()
+            mic = open_microphone(sc, self.mic_id, self.mic_name)
             wav = wave.open(str(self.out_path), "wb")
             wav.setnchannels(1)
             wav.setsampwidth(2)
