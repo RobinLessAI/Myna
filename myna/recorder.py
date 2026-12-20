@@ -246,7 +246,10 @@ class Recorder:
             self._was_using = False
             self._open_debug()
             pending = np.zeros(0, dtype=np.float32)
-            with mic.recorder(samplerate=RATE, channels=1, blocksize=BLOCK) as rec:
+            # macOS: „blocksize“ ist dort der interne Puffer der Audio-Unit (höchstens 512 Frames)
+            # und nicht die Größe der gelesenen Blöcke – deshalb dort den Standard verwenden.
+            blocksize = None if sys.platform == "darwin" else BLOCK
+            with mic.recorder(samplerate=RATE, channels=1, blocksize=blocksize) as rec:
                 self._started.set()
                 while not self._stop.is_set():
                     m = _to_mono(rec.record(numframes=BLOCK))
