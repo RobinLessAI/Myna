@@ -44,7 +44,7 @@ jobs:
         include:
           - os: windows-latest
             name: windows
-          - os: macos-14            # Mac mit Apple-Chip (M1–M4)
+          - os: macos-15            # Mac mit Apple-Chip (M1–M4)
             name: mac-apple
             swift_target: arm64-apple-macos13.0
             llama_args: "-DGGML_NATIVE=OFF -DGGML_METAL=ON"

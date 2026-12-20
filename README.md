@@ -30,7 +30,7 @@ Windows-PC zum Bauen brauchst du nicht.
 | System | Datei | Build-Server |
 |---|---|---|
 | Windows 10/11 | `Myna-…-Windows-Setup.exe` (Inno Setup) | `windows-latest` |
-| Mac mit Apple-Chip | `Myna-…-Mac-Apple-Chip.dmg` | `macos-14` |
+| Mac mit Apple-Chip | `Myna-…-Mac-Apple-Chip.dmg` | `macos-15` |
 | Mac mit Intel-Chip | `Myna-…-Mac-Intel.dmg` | `macos-15-intel` |
 | Linux | `Myna-…-Linux-x86_64.AppImage` | `ubuntu-22.04` |
 
