@@ -127,10 +127,15 @@ Nach der Transkription erkennt Myna, wer wann spricht, und zeigt für jede Perso
 > so wie Zoom oder Teams es tun. Mit Kopfhörern bleibt dein Mikrofon unverändert.
 
 **Mac:** Beim ersten Start einer Aufnahme fragt macOS nach zwei Berechtigungen:
-**Mikrofon** und **Bildschirm- & Systemaudioaufnahme**. Die zweite wird für den Computer-Ton
-benötigt, es wird *kein* Bild aufgenommen. Erlaube beides. Falls du es versehentlich abgelehnt hast:
-**Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon** bzw.
-**→ Bildschirm- & Systemaudioaufnahme** → „Myna“ einschalten und Myna neu starten.
+**Mikrofon** und **Systemaudio**. Die zweite wird für den Computer-Ton benötigt. Ab macOS 14.2
+reicht dafür „Nur Aufnahme von Systemaudio“, es wird *kein* Bild aufgenommen. Erlaube beides.
+Falls du es versehentlich abgelehnt hast: **Systemeinstellungen → Datenschutz & Sicherheit →
+Mikrofon** bzw. **→ Bildschirm- & Systemaudioaufnahme** (Abschnitt „Nur Aufnahme von
+Systemaudio“) → „Myna“ einschalten und Myna neu starten. Auf macOS 13 bis 14.1 muss Myna in der
+oberen Liste „Bildschirm- & Systemaudioaufnahme“ stehen.
+
+Klappt es nach einem Update von Myna trotz eingeschaltetem Schalter nicht mehr, entferne „Myna“
+dort mit **–**, starte Myna und erlaube den Zugriff erneut.
 Der Computer-Ton kann auf dem Mac ab macOS 13 (Ventura) aufgenommen werden.
 
 **Linux:** Der Computer-Ton wird über PulseAudio bzw. PipeWire aufgenommen (bei aktuellen
@@ -215,7 +220,7 @@ sie also auch mit anderen teilen oder sichern.
 **Bei der Aufnahme fehlt der Computer-Ton (Pegel „Computer-Ton“ bleibt leer).**
 Windows: Der Ton wird von dem Gerät aufgenommen, das in Windows als **Standard-Ausgabegerät**
 eingestellt ist. Prüfe, dass die Meeting-Software auf dasselbe Gerät ausgibt.
-Mac: Prüfe die Berechtigung „Bildschirm- & Systemaudioaufnahme“ (siehe oben).
+Mac: Prüfe die Berechtigung für Systemaudio (siehe oben).
 
 **Die Sprecher wurden nicht richtig erkannt.**
 Gib beim nächsten Mal unter „Sprecher erkennen“ die genaue Anzahl der Personen an.

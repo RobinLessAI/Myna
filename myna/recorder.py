@@ -1,8 +1,9 @@
 """Audioaufnahme: ausgewähltes Mikrofon + Computer-Audio (z. B. Online-Meetings).
 
 - Windows: Computer-Audio per WASAPI-Loopback (über die Bibliothek „soundcard“).
-- macOS:   Computer-Audio über ein kleines Hilfsprogramm (ScreenCaptureKit, ab macOS 13),
-           benötigt die Freigabe „Bildschirm- & Systemaudioaufnahme“.
+- macOS:   Computer-Audio über ein kleines Hilfsprogramm: ab macOS 14.2 per Core-Audio-Tap
+           (Freigabe „Nur Aufnahme von Systemaudio“), auf macOS 13–14.1 per ScreenCaptureKit
+           (Freigabe „Bildschirm- & Systemaudioaufnahme“).
 - Linux:   Computer-Audio über den PulseAudio/PipeWire-Monitor.
 
 Echo-Unterdrückung: Ohne Kopfhörer nimmt das Mikrofon den Lautsprecherton (die anderen
@@ -380,6 +381,7 @@ class Recorder:
     def _mac_stderr(self) -> None:
         for raw in self._proc.stderr:
             line = raw.decode("utf-8", "replace").strip()
+            print("systemaudio:", line, flush=True)  # landet in protokoll.log (Fehlersuche)
             if line.startswith("ERROR"):
                 self.system_warning = (
                     "Computer-Audio ist nicht freigegeben. Bitte unter Systemeinstellungen → "
