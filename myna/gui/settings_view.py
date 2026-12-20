@@ -96,8 +96,8 @@ class SettingsView(QWidget):
         self.col.addLayout(sec)
 
         # Sprechererkennung
-        sec = _section("Sprechererkennung", "Erkennt nach der Transkription, wer wann spricht. Danach kannst du "
-                       "über Stimmproben Namen vergeben.")
+        sec = _section("Sprechererkennung", "Erkennt nach der Transkription, wer wann spricht. Namen übernimmt "
+                       "die KI aus der Vorstellung; ändern kannst du sie jederzeit über die Stimmproben.")
         row = QHBoxLayout()
         lbl = label("Standard für neue Aufnahmen")
         row.addWidget(lbl)
@@ -121,6 +121,9 @@ class SettingsView(QWidget):
         self.spk_dl = button("Herunterladen", "Primary", "download", slot=ctrl.download_speaker_model)
         sl.addWidget(self.spk_dl)
         sec.addWidget(self.spk_card)
+        self.names = QCheckBox("Namen automatisch erkennen, wenn sich jemand vorstellt oder angesprochen wird")
+        self.names.toggled.connect(lambda on: ctrl.set_option("auto_names", on))
+        sec.addWidget(self.names)
         self.col.addLayout(sec)
 
         # Aufnahme
@@ -235,7 +238,8 @@ class SettingsView(QWidget):
         self.spk_state.setStyleSheet(f"color:{'#047857' if ok else theme.MUTED}; font-size:12px;")
         self.spk_dl.setVisible(not ok)
         self.spk_dl.setEnabled(not c.busy)
-        for box, key, default in ((self.auto, "auto_after_recording", True), (self.echo, "echo_cancel", True)):
+        for box, key, default in ((self.auto, "auto_after_recording", True), (self.echo, "echo_cancel", True),
+                                  (self.names, "auto_names", True)):
             box.blockSignals(True)
             box.setChecked(bool(c.settings.get(key, default)))
             box.blockSignals(False)

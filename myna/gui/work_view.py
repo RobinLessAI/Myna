@@ -418,6 +418,11 @@ class WorkView(QWidget):
             name.setText(tr.speaker_names[i] if i < len(tr.speaker_names) else "")
             name.textEdited.connect(lambda text, k=i: c.set_speaker_name(k, text))
             bl.addWidget(name)
+            auto = label("Von der KI aus dem Gespräch erkannt – bitte prüfen", "Small", wrap=True)
+            auto.setStyleSheet(f"color:{theme.ACCENT_DARK}; font-size:11px;")
+            auto.setVisible(i in tr.auto_names)
+            name.textEdited.connect(lambda _t, w=auto: w.hide())
+            bl.addWidget(auto)
             self.spk_grid.addWidget(box, i // cols, i % cols)
             self._speaker_widgets.append({"play": play, "quote": quote, "other": other, "name": name})
         for k in range(cols):
@@ -491,6 +496,8 @@ class WorkView(QWidget):
     def _banner_action(self) -> None:
         if self._banner_kind == "names":
             self.ctrl.run(False, True)
+        elif self._banner_kind == "auto":
+            self.ctrl.review_auto_names()
         elif self._banner_kind == "speakers":
             self.ctrl.set_seg("tr")
             self.ctrl.set_panel(True)

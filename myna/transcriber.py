@@ -28,6 +28,7 @@ class Transcript:
     language: str
     duration: float
     speaker_names: list[str] = field(default_factory=list)
+    auto_names: list[int] = field(default_factory=list)  # Sprecher, deren Name die KI vergeben hat
 
     @property
     def has_speakers(self) -> bool:
@@ -61,12 +62,14 @@ class Transcript:
     def to_dict(self) -> dict:
         return {"language": self.language, "duration": self.duration,
                 "speaker_names": list(self.speaker_names),
+                "auto_names": list(self.auto_names),
                 "segments": [[round(s.start, 2), round(s.end, 2), s.text, s.speaker] for s in self.segments]}
 
     @classmethod
     def from_dict(cls, d: dict) -> "Transcript":
         segs = [Segment(float(a), float(b), t, sp) for a, b, t, sp in d.get("segments", [])]
-        return cls(segs, d.get("language", ""), float(d.get("duration", 0)), list(d.get("speaker_names", [])))
+        return cls(segs, d.get("language", ""), float(d.get("duration", 0)), list(d.get("speaker_names", [])),
+                   [int(i) for i in d.get("auto_names", []) if isinstance(i, int)])
 
 
 def fmt_time(sec: float) -> str:

@@ -66,6 +66,7 @@ class PipelineWorker(QThread):
     segment = Signal(float, str)          # Startzeit, neu erkannter Text (Live-Anzeige)
     transcript_ready = Signal(object)     # transcriber.Transcript (noch ohne Sprecher)
     speakers_ready = Signal(object, object)  # Transcript mit Sprechern, Stimmproben je Sprecher
+    names_ready = Signal(object)          # Transcript mit von der KI erkannten Namen
     summary_token = Signal(str)
     summary_ready = Signal(str)
     failed = Signal(str)
@@ -74,7 +75,7 @@ class PipelineWorker(QThread):
     def __init__(self, profile: Profile, *, audio_path: str | None = None,
                  transcript_text: str | None = None, template: Template | None = None,
                  language: str = "de", timestamps: bool = True, summarizer=None,
-                 speakers: str = "off", samples_dir=None, parent=None):
+                 speakers: str = "off", samples_dir=None, auto_names: bool = False, parent=None):
         super().__init__(parent)
         self.profile = profile
         self.summarizer = summarizer  # geteiltes, bereits geladenes Sprachmodell (optional)
@@ -85,10 +86,49 @@ class PipelineWorker(QThread):
         self.timestamps = timestamps
         self.speakers = speakers          # "off" | "auto" | "2" … "5"
         self.samples_dir = samples_dir
+        self.auto_names = auto_names and models.llm_installed(profile.llm)
         self.cancel_event = threading.Event()
+        self._own_summ = None
 
     def cancel(self) -> None:
         self.cancel_event.set()
+
+    # Das Sprachmodell wird für Namen und Zusammenfassung nur einmal geladen
+    def _summ(self):
+        if self.summarizer is not None:
+            return self.summarizer
+        if self._own_summ is None:
+            from .. import summarizer
+            self._own_summ = summarizer.Summarizer(models.llm_path(self.profile.llm), self.profile.n_ctx,
+                                                   self.profile.llm.get("system_suffix", ""))
+        return self._own_summ
+
+    def _release_summ(self) -> None:
+        if self._own_summ is not None:
+            self._own_summ.unload()
+            self._own_summ = None
+
+    def _detect_names(self, tr, num_speakers: int) -> None:
+        """Namen aus Vorstellung/Anrede übernehmen. Fehler hier stoppen nichts."""
+        from .. import speaker_names, summarizer
+
+        self.status.emit("Namen werden aus dem Gespräch erkannt …")
+        try:
+            found = speaker_names.detect(tr, self._summ(), num_speakers, self.cancel_event)
+        except summarizer.Cancelled:
+            raise
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
+            return
+        if not found:
+            return
+        while len(tr.speaker_names) < num_speakers:
+            tr.speaker_names.append("")
+        for idx, name in found.items():
+            if not tr.speaker_names[idx].strip():
+                tr.speaker_names[idx] = name
+                tr.auto_names.append(idx)
+        self.names_ready.emit(copy.deepcopy(tr))
 
     def run(self) -> None:
         from .. import diarization, summarizer, transcriber
@@ -130,6 +170,8 @@ class PipelineWorker(QThread):
                             for seg, lab in zip(tr.segments, d.labels):
                                 seg.speaker = lab
                             self.speakers_ready.emit(copy.deepcopy(tr), d.samples)
+                            if self.auto_names:
+                                self._detect_names(tr, d.num_speakers)
                         else:
                             # nur eine Stimme (z. B. Vortrag): keine „Sprecher 1:“-Beschriftung
                             if self.samples_dir:
@@ -146,9 +188,7 @@ class PipelineWorker(QThread):
             if self.template and text:
                 base = spk_end if self.audio_path else 0.0
                 rest = 1.0 - base
-                summ = self.summarizer or summarizer.Summarizer(
-                    models.llm_path(self.profile.llm), self.profile.n_ctx,
-                    self.profile.llm.get("system_suffix", ""))
+                summ = self._summ()
 
                 def on_status(msg: str, p: float) -> None:
                     self.status.emit(msg)
@@ -158,12 +198,13 @@ class PipelineWorker(QThread):
                     result = summ.summarize(text, self.template, self.summary_token.emit,
                                             on_status, self.cancel_event)
                 finally:
-                    if self.summarizer is None:
-                        summ.unload()
+                    self._release_summ()
                 self.summary_ready.emit(result)
+            self._release_summ()
             self.progress.emit(1.0)
             self.status.emit("Fertig")
         except (transcriber.Cancelled, summarizer.Cancelled):
+            self._release_summ()
             self.cancelled.emit()
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()

@@ -189,6 +189,9 @@ class Recorder:
         self._threads: list[threading.Thread] = []
         self._proc: subprocess.Popen | None = None
         self._started = threading.Event()
+        self._first_block = threading.Event()  # das Mikrofon liefert wirklich Ton
+        self._sys_ready = threading.Event()    # macOS: Hilfsprogramm für den Computer-Ton bereit
+        self._gen = 0                          # Startversuch; ältere, hängende Versuche schreiben nichts
         self._debug: dict = {}
         self._apm = None
         self._detector = EchoDetector()
@@ -199,22 +202,38 @@ class Recorder:
         return self.frames / RATE
 
     # ------------------------------------------------------------------
+    MIC_TRIES = 3
+    FIRST_BLOCK_TIMEOUT = 4.0
+
     def start(self) -> None:
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
         if self.capture_system:
             if sys.platform == "darwin":
                 self._start_mac_system()
+                # Das Hilfsprogramm legt ein Audio-Gerät an. Startet das Mikrofon genau in diesem
+                # Moment, liefert macOS manchmal keinen Ton – deshalb erst auf das Hilfsprogramm warten.
+                self._sys_ready.wait(5)
             else:
                 t = threading.Thread(target=self._loopback_loop, name="computer-audio", daemon=True)
                 t.start()
                 self._threads.append(t)
-        t = threading.Thread(target=self._mic_loop, name="mikrofon", daemon=True)
-        t.start()
-        self._threads.append(t)
-        self._started.wait(5)  # kurz warten, ob das Mikrofon startet
-        if self.error:
-            self.stop()
-            raise RuntimeError(self.error)
+        for attempt in range(1, self.MIC_TRIES + 1):
+            self._gen += 1
+            self._started.clear()
+            self._first_block.clear()
+            t = threading.Thread(target=self._mic_loop, args=(self._gen,), name="mikrofon", daemon=True)
+            t.start()
+            self._threads.append(t)
+            self._started.wait(5)  # kurz warten, ob das Mikrofon startet
+            if self.error:
+                self.stop()
+                raise RuntimeError(self.error)
+            if self._first_block.wait(self.FIRST_BLOCK_TIMEOUT):
+                return
+            print(f"Mikrofon liefert keinen Ton (Versuch {attempt}) – starte neu", flush=True)
+        self.stop()
+        raise RuntimeError("Das Mikrofon liefert keinen Ton. Bitte ein anderes Mikrofon wählen "
+                           "oder Myna neu starten.")
 
     def stop(self) -> Path:
         self._stop.set()
@@ -230,22 +249,16 @@ class Recorder:
         return self.out_path
 
     # ------------------------------------------------------------------ Mikrofon (Taktgeber)
-    def _mic_loop(self) -> None:
+    def _mic_loop(self, gen: int = 1) -> None:
         _com_init()
         wav = None
+        if not self._gen:
+            self._gen = gen
         try:
             import soundcard as sc
 
             mic = open_microphone(sc, self.mic_id, self.mic_name)
-            wav = wave.open(str(self.out_path), "wb")
-            wav.setnchannels(1)
-            wav.setsampwidth(2)
-            wav.setframerate(RATE)
-            apm = self._make_echo_canceller() if (self.echo_cancel and self.capture_system) else None
-            self._apm = apm
-            self._detector = EchoDetector()
-            self._was_using = False
-            self._open_debug()
+            apm = None
             pending = np.zeros(0, dtype=np.float32)
             # macOS: „blocksize“ ist dort der interne Puffer der Audio-Unit (höchstens 512 Frames)
             # und nicht die Größe der gelesenen Blöcke – deshalb dort den Standard verwenden.
@@ -254,6 +267,21 @@ class Recorder:
                 self._started.set()
                 while not self._stop.is_set():
                     m = _to_mono(rec.record(numframes=BLOCK))
+                    if gen != self._gen:
+                        return  # ein neuerer Startversuch hat übernommen
+                    if wav is None:
+                        # Datei erst öffnen, wenn wirklich Ton kommt: ein hängender
+                        # Versuch kann so die Datei eines späteren nicht beschädigen.
+                        wav = wave.open(str(self.out_path), "wb")
+                        wav.setnchannels(1)
+                        wav.setsampwidth(2)
+                        wav.setframerate(RATE)
+                        apm = self._make_echo_canceller() if (self.echo_cancel and self.capture_system) else None
+                        self._apm = apm
+                        self._detector = EchoDetector()
+                        self._was_using = False
+                        self._open_debug()
+                        self._first_block.set()
                     self._sys.enabled = True  # ab dem ersten Mikrofon-Block synchron mitschreiben
                     self.mic_level = _level(m)
                     self.mic_peak = max(self.mic_peak, self.mic_level)
@@ -268,7 +296,8 @@ class Recorder:
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
             detail = str(e).strip() or "kein Audiosystem oder Mikrofon gefunden"
-            self.error = f"Das Mikrofon konnte nicht gestartet werden ({detail})."
+            if gen == self._gen:
+                self.error = f"Das Mikrofon konnte nicht gestartet werden ({detail})."
             self._started.set()
         finally:
             if wav:
@@ -354,12 +383,14 @@ class Recorder:
         if helper is None or mac_major < 13:
             self.system_warning = ("Computer-Audio wird auf dem Mac erst ab macOS 13 (Ventura) "
                                    "unterstützt. Es wird nur das Mikrofon aufgenommen.")
+            self._sys_ready.set()
             return
         try:
             self._proc = subprocess.Popen([str(helper)], stdin=subprocess.PIPE,
                                           stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         except OSError as e:
             self.system_warning = f"Computer-Audio kann nicht aufgenommen werden ({e})."
+            self._sys_ready.set()
             return
         threading.Thread(target=self._mac_stdout, daemon=True).start()
         threading.Thread(target=self._mac_stderr, daemon=True).start()
@@ -382,12 +413,15 @@ class Recorder:
         for raw in self._proc.stderr:
             line = raw.decode("utf-8", "replace").strip()
             print("systemaudio:", line, flush=True)  # landet in protokoll.log (Fehlersuche)
+            if line.startswith(("READY", "ERROR")):
+                self._sys_ready.set()
             if line.startswith("ERROR"):
                 self.system_warning = (
                     "Computer-Audio ist nicht freigegeben. Bitte unter Systemeinstellungen → "
                     "Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme „Myna“ "
                     "erlauben und das Programm neu starten. Es wird nur das Mikrofon aufgenommen."
                     f"\n({line[6:].strip()})")
+        self._sys_ready.set()  # Hilfsprogramm beendet: nicht länger warten
 
 
 class EchoDetector:

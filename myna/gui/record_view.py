@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
+from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
                                QPushButton, QVBoxLayout, QWidget)
 
 from .. import recorder
@@ -211,11 +211,20 @@ class RecordView(QWidget):
         self.settings["microphone"] = mic_id
         mic_name = self.mic_box.currentText() if mic_id is not None else None
         rec = recorder.Recorder(mic_id, echo_cancel=self.echo.isChecked(), mic_name=mic_name)
+        self.btn.setEnabled(False)
+        self.state_lbl.setText("Aufnahme wird gestartet …")
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        QApplication.processEvents()
         try:
             rec.start()
         except Exception as e:  # noqa: BLE001
+            QApplication.restoreOverrideCursor()
+            self.btn.setEnabled(True)
+            self.state_lbl.setText("Bereit zum Aufnehmen")
             QMessageBox.critical(self, "Aufnahme", str(e))
             return
+        QApplication.restoreOverrideCursor()
+        self.btn.setEnabled(True)
         self.rec = rec
         self.warn.hide()
         self.meters.setEnabled(True)

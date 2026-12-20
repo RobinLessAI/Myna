@@ -86,6 +86,7 @@ DEFAULT_SETTINGS: dict = {
     "template": "Besprechungsprotokoll",
     "timestamps": True,
     "speakers": "auto",         # "auto" | "2" … "5" | "off"
+    "auto_names": True,         # Namen aus Vorstellung/Anrede automatisch vergeben
     "sidebar_open": True,
     "last_dir": "",
 }

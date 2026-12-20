@@ -470,12 +470,14 @@ class MainWindow(QMainWindow):
             transcript_text=None if transcribe else self.transcript.text(timestamps),
             template=template, language=self.settings.get("language", "de"), timestamps=timestamps,
             summarizer=self.get_summarizer() if summarize else None,
-            speakers=speakers if transcribe else "off", samples_dir=samples_dir, parent=self)
+            speakers=speakers if transcribe else "off", samples_dir=samples_dir,
+            auto_names=transcribe and bool(self.settings.get("auto_names", True)), parent=self)
         w.status.connect(self._on_status)
         w.progress.connect(self._on_progress)
         w.segment.connect(self._on_segment)
         w.transcript_ready.connect(self._on_transcript)
         w.speakers_ready.connect(self._on_speakers)
+        w.names_ready.connect(self._on_names)
         w.summary_token.connect(self._on_token)
         w.summary_ready.connect(self._on_summary)
         w.failed.connect(self._on_failed)
@@ -539,6 +541,24 @@ class MainWindow(QMainWindow):
         self.speaker_version += 1
         self.panel_open = True
         self.work.refresh()
+
+    def _on_names(self, tr: Transcript) -> None:
+        """Die KI hat Namen aus Vorstellung/Anrede erkannt."""
+        self.transcript = tr
+        self._save_entry()
+        self.speaker_version += 1
+        found = [tr.speaker_names[i] for i in tr.auto_names if i < len(tr.speaker_names)]
+        if found:
+            self.toast("Namen erkannt: " + ", ".join(found))
+        self.work.refresh()
+
+    def review_auto_names(self) -> None:
+        """Banner „Namen prüfen“: Sprecherkarten öffnen, Hinweis gilt als gesehen."""
+        if self.transcript:
+            self.transcript.auto_names = []
+            self._save_entry()
+        self.set_seg("tr")
+        self.set_panel(True)
 
     def _on_token(self, tok: str) -> None:
         if not self.summary_md and self.phase != "sum":
@@ -762,6 +782,8 @@ class MainWindow(QMainWindow):
         while len(tr.speaker_names) < n:
             tr.speaker_names.append("")
         tr.speaker_names[i] = text
+        if i in tr.auto_names:
+            tr.auto_names.remove(i)   # von Hand geändert: kein KI-Hinweis mehr
         self._save_timer.start()
         self.work.refresh()
 
@@ -791,6 +813,14 @@ class MainWindow(QMainWindow):
                 self.entry.summary_names != self._names():
             return ("names", "Die Sprechernamen wurden geändert. Fasse neu zusammen, damit die Namen in der "
                              "Zusammenfassung stehen.", "Neu zusammenfassen")
+        auto = [tr.speaker_names[i] for i in tr.auto_names if i < len(tr.speaker_names)]
+        if auto:
+            n = self._num_speakers()
+            left = n - len(auto)
+            rest = (" Ein weiterer Sprecher hat noch keinen Namen." if left == 1 else
+                    f" {left} weitere Sprecher haben noch keinen Namen." if left > 1 else "")
+            return ("auto", f"Die KI hat Namen aus dem Gespräch erkannt: {', '.join(auto)}.{rest} "
+                            "Stimmt etwas nicht, ändere es in den Sprecherkarten.", "Namen prüfen")
         if not any(n.strip() for n in tr.speaker_names):
             return ("speakers", f"Es wurden {self._num_speakers()} Sprecher erkannt. Vergib Namen, dann stehen sie "
                                 "auch in der Zusammenfassung.", "Namen vergeben")

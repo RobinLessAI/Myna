@@ -221,13 +221,13 @@ class Summarizer:
                            {"role": "user", "content": user_msg}], max_tokens, cancel, on_token)
 
     def _chat(self, messages: list[dict], max_tokens: int, cancel: threading.Event,
-              on_token: TokenFn | None = None) -> str:
+              on_token: TokenFn | None = None, temperature: float = 0.3) -> str:
         if cancel.is_set():
             raise Cancelled()
         stream = self.llm.create_chat_completion(
             messages=messages,
             max_tokens=max_tokens,
-            temperature=0.3,
+            temperature=temperature,
             top_p=0.9,
             top_k=40,
             repeat_penalty=1.05,
