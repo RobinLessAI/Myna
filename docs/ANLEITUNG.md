@@ -134,8 +134,8 @@ Mikrofon** bzw. **→ Bildschirm- & Systemaudioaufnahme** (Abschnitt „Nur Aufn
 Systemaudio“) → „Myna“ einschalten und Myna neu starten. Auf macOS 13 bis 14.1 muss Myna in der
 oberen Liste „Bildschirm- & Systemaudioaufnahme“ stehen.
 
-Klappt es nach einem Update von Myna trotz eingeschaltetem Schalter nicht mehr, entferne „Myna“
-dort mit **–**, starte Myna und erlaube den Zugriff erneut.
+Klappt es nach einem Update von Myna trotz eingeschaltetem Schalter nicht mehr, siehe
+„Häufige Fragen“ → *Das Mikrofon liefert keinen Ton*.
 Der Computer-Ton kann auf dem Mac ab macOS 13 (Ventura) aufgenommen werden.
 
 **Linux:** Der Computer-Ton wird über PulseAudio bzw. PipeWire aufgenommen (bei aktuellen
@@ -216,6 +216,20 @@ Die Vorlagen liegen als Textdateien im Ordner **Dokumente/Myna/Vorlagen**. Du ka
 sie also auch mit anderen teilen oder sichern.
 
 ## 7. Häufige Fragen
+
+**Das Mikrofon liefert keinen Ton (Mac), z. B. nach einem Update von Myna.**
+macOS merkt sich die Freigabe für genau eine Programmversion. Nach einem Update gilt der
+eingeschaltete Schalter manchmal nicht mehr, ohne dass macOS erneut fragt. So setzt du die
+Freigabe zurück:
+1. Myna beenden.
+2. Das Programm **Terminal** öffnen (Programme → Dienstprogramme) und eingeben:
+   `tccutil reset Microphone de.robinweniger.myna` – dann die Eingabetaste drücken.
+   Fehlt auch der Computer-Ton, zusätzlich: `tccutil reset AudioCapture de.robinweniger.myna`
+   und `tccutil reset ScreenCapture de.robinweniger.myna`.
+3. Myna starten, eine Aufnahme beginnen und den Zugriff erlauben.
+
+Hilft das nicht, den Mac neu starten. Myna nimmt notfalls nur das Mikrofon auf, wenn der
+Computer-Ton das Mikrofon blockiert, und zeigt dann einen Hinweis an.
 
 **Bei der Aufnahme fehlt der Computer-Ton (Pegel „Computer-Ton“ bleibt leer).**
 Windows: Der Ton wird von dem Gerät aufgenommen, das in Windows als **Standard-Ausgabegerät**

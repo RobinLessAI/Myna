@@ -139,3 +139,82 @@ def test_haengendes_mikrofon_wird_neu_gestartet(tmp_path, monkeypatch):
     rec.stop()
     with wave.open(str(tmp_path / "a.wav")) as w:
         assert w.getnframes() > 0
+
+
+class _FakeHelper:
+    """Hilfsprogramm für den Computer-Ton (macOS), solange es läuft, blockiert es das Mikrofon."""
+
+    def __init__(self):
+        import io
+        self.stdin = io.BytesIO()
+        self.running = True
+
+    def poll(self):
+        return None if self.running else 0
+
+    def terminate(self):
+        self.running = False
+
+    def wait(self, timeout=None):
+        return 0
+
+    def kill(self):
+        self.running = False
+
+
+class _BlockedByHelperMic(_Mic):
+    def __init__(self, *a):
+        import threading
+        super().__init__(*a)
+        self.helper = None
+        self.release = threading.Event()
+
+    def recorder(self, samplerate, channels=None, blocksize=None):
+        return _FlakyRecorder(self, hang=self.helper.running)
+
+
+def test_mac_ohne_computer_ton_wenn_mikrofon_blockiert(tmp_path, monkeypatch):
+    import sys
+    import types
+    import wave
+    from myna import recorder
+
+    mic = _BlockedByHelperMic(120, "MacBook Air-Mikrofon")
+    helper = mic.helper = _FakeHelper()
+    monkeypatch.setitem(sys.modules, "soundcard", types.SimpleNamespace(
+        all_microphones=lambda include_loopback=False: [mic], default_microphone=lambda: mic))
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(recorder, "mac_mic_permission", lambda: "erlaubt")
+    monkeypatch.setattr(recorder.Recorder, "FIRST_BLOCK_TIMEOUT", 0.3)
+
+    def fake_start(self):
+        self._proc = helper
+        self._sys_ready.set()
+
+    monkeypatch.setattr(recorder.Recorder, "_start_mac_system", fake_start)
+    rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", echo_cancel=True)
+    rec.start()
+    assert not helper.running
+    assert not rec.capture_system
+    assert "nur das Mikrofon" in rec.system_warning
+    rec.stop()
+    mic.release.set()
+    with wave.open(str(tmp_path / "a.wav")) as w:
+        assert w.getnframes() > 0
+
+
+def test_mac_verweigerte_freigabe_klare_meldung(tmp_path, monkeypatch):
+    import pytest
+    from myna import recorder
+
+    monkeypatch.setattr(recorder, "mac_mic_permission", lambda: "verweigert")
+    rec = recorder.Recorder("1", out_path=tmp_path / "a.wav", capture_system=False)
+    with pytest.raises(RuntimeError, match="Datenschutz & Sicherheit → Mikrofon"):
+        rec.start()
+
+
+def test_freigabe_ausserhalb_mac_unbekannt():
+    import sys
+    from myna import recorder
+    if sys.platform != "darwin":
+        assert recorder.mac_mic_permission() == "unbekannt"

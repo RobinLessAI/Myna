@@ -76,6 +76,48 @@ def open_microphone(sc, mic_id: str | None, mic_name: str | None = None):
     return sc.default_microphone()
 
 
+MAC_MIC_DENIED = (
+    "Myna darf das Mikrofon nicht benutzen.\n\n"
+    "Bitte unter Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon „Myna“ einschalten "
+    "und Myna neu starten. Ist der Schalter schon an (z. B. nach einem Update von Myna), "
+    "einmal aus- und wieder einschalten.")
+MAC_MIC_SILENT = (
+    "Das Mikrofon liefert keinen Ton.\n\n"
+    "Bitte ein anderes Mikrofon wählen oder den Mac neu starten. Tritt das nach einem Update "
+    "von Myna auf, die Mikrofon-Freigabe zurücksetzen (siehe Anleitung, „Häufige Fragen“).")
+
+
+def mac_mic_permission() -> str:
+    """macOS: Mikrofon-Freigabe für Myna – „erlaubt“, „verweigert“, „offen“ oder „unbekannt“.
+
+    Fragt AVFoundation (AVCaptureDevice authorizationStatusForMediaType:) direkt über die
+    Objective-C-Laufzeit ab, ohne zusätzliche Pakete. Auf anderen Systemen „unbekannt“.
+    """
+    if sys.platform != "darwin":
+        return "unbekannt"
+    try:
+        import ctypes
+
+        avf = ctypes.CDLL("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")
+        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        # objc_msgSend muss (auf Apple-Chips zwingend) mit der genauen Signatur aufgerufen werden
+        send = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(
+            ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value)
+        cls = objc.objc_getClass(b"AVCaptureDevice")
+        media = ctypes.c_void_p.in_dll(avf, "AVMediaTypeAudio").value
+        if not cls or not media:
+            return "unbekannt"
+        status = send(cls, objc.sel_registerName(b"authorizationStatusForMediaType:"), media)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+        return "unbekannt"
+    return {0: "offen", 1: "verweigert", 2: "verweigert", 3: "erlaubt"}.get(status, "unbekannt")
+
+
 def recordings_dir() -> Path:
     return config.recordings_dir()
 
@@ -207,6 +249,8 @@ class Recorder:
 
     def start(self) -> None:
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
+        if mac_mic_permission() == "verweigert":
+            raise RuntimeError(MAC_MIC_DENIED)
         if self.capture_system:
             if sys.platform == "darwin":
                 self._start_mac_system()
@@ -217,26 +261,59 @@ class Recorder:
                 t = threading.Thread(target=self._loopback_loop, name="computer-audio", daemon=True)
                 t.start()
                 self._threads.append(t)
-        for attempt in range(1, self.MIC_TRIES + 1):
+        if self._start_mic(self.MIC_TRIES):
+            return
+        if self._proc is not None:
+            # Mac: Blockiert das Hilfsprogramm für den Computer-Ton das Mikrofon, wenigstens
+            # das Mikrofon aufnehmen, statt gar nicht aufzunehmen.
+            print("Mikrofon liefert mit Computer-Ton keinen Ton – versuche es ohne Computer-Ton", flush=True)
+            self._stop_mac_system()
+            self.capture_system = False
+            if self._start_mic(1):
+                self.system_warning = ("Das Mikrofon lieferte zusammen mit dem Computer-Ton keinen Ton. "
+                                       "Es wird nur das Mikrofon aufgenommen. Hilft meist: den Mac neu starten.")
+                return
+        self.stop()
+        permission = mac_mic_permission()
+        print(f"Mikrofon liefert keinen Ton (Mikrofon-Freigabe: {permission})", flush=True)
+        if permission == "verweigert":
+            raise RuntimeError(MAC_MIC_DENIED)
+        if permission == "offen":
+            raise RuntimeError("macOS fragt nach der Freigabe für das Mikrofon. Bitte „Erlauben“ "
+                               "wählen und die Aufnahme danach erneut starten.")
+        if sys.platform == "darwin":
+            raise RuntimeError(MAC_MIC_SILENT)
+        raise RuntimeError("Das Mikrofon liefert keinen Ton. Bitte ein anderes Mikrofon wählen "
+                           "oder Myna neu starten.")
+
+    def _start_mic(self, tries: int) -> bool:
+        """Startet das Mikrofon; True, sobald es wirklich Ton liefert."""
+        for attempt in range(1, tries + 1):
             self._gen += 1
             self._started.clear()
             self._first_block.clear()
             t = threading.Thread(target=self._mic_loop, args=(self._gen,), name="mikrofon", daemon=True)
             t.start()
-            self._threads.append(t)
             self._started.wait(5)  # kurz warten, ob das Mikrofon startet
             if self.error:
+                self._threads.append(t)
                 self.stop()
                 raise RuntimeError(self.error)
             if self._first_block.wait(self.FIRST_BLOCK_TIMEOUT):
-                return
+                self._threads.append(t)
+                return True
+            # hängender Versuch: beim Beenden nicht darauf warten (er schreibt nichts mehr)
             print(f"Mikrofon liefert keinen Ton (Versuch {attempt}) – starte neu", flush=True)
-        self.stop()
-        raise RuntimeError("Das Mikrofon liefert keinen Ton. Bitte ein anderes Mikrofon wählen "
-                           "oder Myna neu starten.")
+        return False
 
     def stop(self) -> Path:
         self._stop.set()
+        self._stop_mac_system()
+        for t in self._threads:
+            t.join(timeout=5)
+        return self.out_path
+
+    def _stop_mac_system(self) -> None:
         if self._proc and self._proc.poll() is None:
             try:
                 self._proc.stdin.close()
@@ -244,9 +321,6 @@ class Recorder:
                 self._proc.wait(3)
             except Exception:  # noqa: BLE001
                 self._proc.kill()
-        for t in self._threads:
-            t.join(timeout=5)
-        return self.out_path
 
     # ------------------------------------------------------------------ Mikrofon (Taktgeber)
     def _mic_loop(self, gen: int = 1) -> None:
@@ -302,8 +376,9 @@ class Recorder:
         finally:
             if wav:
                 wav.close()
-            for w in self._debug.values():
-                w.close()
+            if gen == self._gen:  # ein spät aufwachender, alter Versuch schließt fremde Dateien nicht
+                for w in self._debug.values():
+                    w.close()
 
     def _process(self, m: np.ndarray, wav, apm) -> None:
         """Mischt einen Mikrofon-Block mit dem zeitgleichen Computer-Audio (mit Echo-Unterdrückung)."""
