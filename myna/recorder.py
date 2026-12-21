@@ -385,12 +385,17 @@ class Recorder:
 
     def _stop_mac_system(self) -> None:
         if self._proc and self._proc.poll() is None:
+            # Erst stdin schließen: das Hilfsprogramm baut Tap und Aggregat-Gerät ab und endet.
+            # Nur wenn es nicht reagiert, nachhelfen.
             try:
                 self._proc.stdin.close()
-                self._proc.terminate()
-                self._proc.wait(3)
+                self._proc.wait(2)
             except Exception:  # noqa: BLE001
-                self._proc.kill()
+                try:
+                    self._proc.terminate()
+                    self._proc.wait(2)
+                except Exception:  # noqa: BLE001
+                    self._proc.kill()
 
     # ------------------------------------------------------------------ Mikrofon (Taktgeber)
     def _mic_loop(self, gen: int = 1) -> None:

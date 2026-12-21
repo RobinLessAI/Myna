@@ -261,11 +261,27 @@ final class Capture: NSObject, SCStreamOutput, SCStreamDelegate {
     }
 }
 
-signal(SIGTERM) { _ in exit(0) }
-signal(SIGPIPE) { _ in exit(0) }
-
 let capture = Capture()
 var keepAlive: AnyObject?
+
+/// Tap und Aggregat-Gerät abbauen, bevor das Programm endet (wie Apples Beispiele/AudioCap),
+/// damit in CoreAudio nichts zurückbleibt. Läuft immer auf der Haupt-Queue.
+func finish() -> Never {
+    if #available(macOS 14.2, *) {
+        (keepAlive as? TapCapture)?.stop()
+    }
+    exit(0)
+}
+
+// SIGTERM nicht direkt im Signal-Handler beenden (dort ist kaum etwas erlaubt), sondern
+// geordnet über die Haupt-Queue.
+signal(SIGTERM, SIG_IGN)
+let termSource = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+termSource.setEventHandler { finish() }
+termSource.resume()
+// Hauptprogramm weg (Ausgabe-Pipe zu): sofort enden. _exit ist im Signal-Handler erlaubt;
+// das private Aggregat-Gerät räumt macOS mit dem Prozess ab.
+signal(SIGPIPE) { _ in _exit(0) }
 var tapStarted = false
 if #available(macOS 14.2, *) {
     let tap = TapCapture()
@@ -293,6 +309,6 @@ if !tapStarted {
 // Beenden, sobald das Hauptprogramm stdin schließt
 DispatchQueue.global().async {
     while readLine() != nil {}
-    exit(0)
+    DispatchQueue.main.async { finish() }
 }
 dispatchMain()

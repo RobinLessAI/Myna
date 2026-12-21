@@ -146,7 +146,14 @@ class _FakeHelper:
 
     def __init__(self):
         import io
-        self.stdin = io.BytesIO()
+        helper = self
+
+        class _Stdin(io.BytesIO):
+            def close(self):          # stdin zu -> das Hilfsprogramm räumt auf und endet
+                helper.running = False
+                super().close()
+
+        self.stdin = _Stdin()
         self.running = True
 
     def poll(self):
