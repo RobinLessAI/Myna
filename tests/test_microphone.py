@@ -218,3 +218,64 @@ def test_freigabe_ausserhalb_mac_unbekannt():
     from myna import recorder
     if sys.platform != "darwin":
         assert recorder.mac_mic_permission() == "unbekannt"
+
+
+class _SoundcardLikeRecorder:
+    """Wie soundcards macOS-Recorder: record() wartet auf Callbacks (_queue/_record_event)."""
+
+    def __init__(self, owner, deliver):
+        import collections
+        import threading
+        self.owner, self.deliver = owner, deliver
+        self._queue = collections.deque()
+        self._record_event = threading.Event()
+
+    def __enter__(self):
+        self.owner.open_units += 1
+        return self
+
+    def __exit__(self, *a):
+        self.owner.open_units -= 1
+        return False
+
+    def record(self, numframes):
+        import numpy as np
+        if self.deliver:
+            return np.full((numframes, 1), 0.1, dtype=np.float32)
+        got = 0
+        while got < numframes:
+            while not self._queue:
+                self._record_event.wait()
+                self._record_event.clear()
+            got += len(self._queue.popleft())
+        return np.zeros((numframes, 1), dtype=np.float32)
+
+
+class _SoundcardLikeMic(_Mic):
+    def __init__(self, *a):
+        super().__init__(*a)
+        self.opened = 0
+        self.open_units = 0
+
+    def recorder(self, samplerate, channels=None, blocksize=None):
+        self.opened += 1
+        return _SoundcardLikeRecorder(self, deliver=self.opened >= 3)
+
+
+def test_haengende_versuche_geben_das_mikrofon_frei(tmp_path, monkeypatch):
+    import sys
+    import time
+    import types
+    from myna import recorder
+
+    mic = _SoundcardLikeMic(120, "MacBook Air-Mikrofon")
+    monkeypatch.setitem(sys.modules, "soundcard", types.SimpleNamespace(
+        all_microphones=lambda include_loopback=False: [mic], default_microphone=lambda: mic))
+    monkeypatch.setattr(recorder.Recorder, "FIRST_BLOCK_TIMEOUT", 0.3)
+    rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", capture_system=False, echo_cancel=False)
+    rec.start()
+    assert mic.opened == 3
+    time.sleep(0.3)
+    assert mic.open_units == 1          # die beiden hängenden Versuche sind wieder geschlossen
+    rec.stop()
+    assert mic.open_units == 0

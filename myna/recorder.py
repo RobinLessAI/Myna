@@ -45,8 +45,49 @@ class Microphone:
     name: str
 
 
+_hal_prepared = False
+
+
+def prepare_mac_audio() -> None:
+    """macOS: CoreAudio seine Benachrichtigungen auf einem eigenen Thread zustellen lassen.
+
+    Ohne diese Einstellung nutzt CoreAudio den Haupt-Thread (die Programmoberfläche). Ist der
+    gerade beschäftigt – oder wartet er auf das Mikrofon –, bleiben Geräteänderungen (z. B. durch
+    das Hilfsprogramm für den Computer-Ton) liegen und das Mikrofon liefert womöglich keinen Ton.
+    Apple empfiehlt dafür kAudioHardwarePropertyRunLoop = NULL.
+    """
+    global _hal_prepared
+    if sys.platform != "darwin" or _hal_prepared:
+        return
+    _hal_prepared = True
+    try:
+        import ctypes
+
+        ca = ctypes.CDLL("/System/Library/Frameworks/CoreAudio.framework/CoreAudio")
+
+        class _Addr(ctypes.Structure):
+            _fields_ = [("mSelector", ctypes.c_uint32), ("mScope", ctypes.c_uint32),
+                        ("mElement", ctypes.c_uint32)]
+
+        def fourcc(t: str) -> int:
+            return int.from_bytes(t.encode("ascii"), "big")
+
+        addr = _Addr(fourcc("rnlp"), fourcc("glob"), 0)  # kAudioHardwarePropertyRunLoop, global, main
+        run_loop = ctypes.c_void_p(None)
+        ca.AudioObjectSetPropertyData.restype = ctypes.c_int32
+        ca.AudioObjectSetPropertyData.argtypes = [ctypes.c_uint32, ctypes.POINTER(_Addr), ctypes.c_uint32,
+                                                  ctypes.c_void_p, ctypes.c_uint32, ctypes.c_void_p]
+        st = ca.AudioObjectSetPropertyData(1, ctypes.byref(addr), 0, None,  # 1 = kAudioObjectSystemObject
+                                           ctypes.sizeof(run_loop), ctypes.byref(run_loop))
+        if st:
+            print(f"CoreAudio-Benachrichtigungen: eigener Thread nicht gesetzt (OSStatus {st})", flush=True)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+
+
 def list_microphones() -> tuple[list[Microphone], str | None]:
     """Alle Mikrofone und die ID des Standard-Mikrofons."""
+    prepare_mac_audio()
     import soundcard as sc
 
     mics = [Microphone(str(m.id), m.name) for m in sc.all_microphones(include_loopback=False)]
@@ -234,6 +275,7 @@ class Recorder:
         self._first_block = threading.Event()  # das Mikrofon liefert wirklich Ton
         self._sys_ready = threading.Event()    # macOS: Hilfsprogramm für den Computer-Ton bereit
         self._gen = 0                          # Startversuch; ältere, hängende Versuche schreiben nichts
+        self._mic_recs: dict[int, object] = {}  # offene soundcard-Recorder je Startversuch
         self._debug: dict = {}
         self._apm = None
         self._detector = EchoDetector()
@@ -249,6 +291,7 @@ class Recorder:
 
     def start(self) -> None:
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
+        prepare_mac_audio()
         permission = mac_mic_permission()
         print(f"{_dt.datetime.now():%Y-%m-%d %H:%M:%S} Aufnahme startet: Mikrofon „{self.mic_name}“, "
               f"Computer-Ton {'an' if self.capture_system else 'aus'}, Mikrofon-Freigabe: {permission}, "
@@ -294,6 +337,7 @@ class Recorder:
         """Startet das Mikrofon; True, sobald es wirklich Ton liefert."""
         for attempt in range(1, tries + 1):
             self._gen += 1
+            gen = self._gen
             self._started.clear()
             self._first_block.clear()
             t = threading.Thread(target=self._mic_loop, args=(self._gen,), name="mikrofon", daemon=True)
@@ -306,16 +350,38 @@ class Recorder:
             if self._first_block.wait(self.FIRST_BLOCK_TIMEOUT):
                 self._threads.append(t)
                 return True
-            # hängender Versuch: beim Beenden nicht darauf warten (er schreibt nichts mehr)
+            # hängender Versuch: aufwecken, damit er das Mikrofon wieder freigibt (er schreibt nichts mehr)
             print(f"Mikrofon liefert keinen Ton (Versuch {attempt}) – starte neu", flush=True)
+            self._gen += 1
+            self._wake(self._mic_recs.pop(gen, None))
         return False
 
     def stop(self) -> Path:
         self._stop.set()
+        for g, r in list(self._mic_recs.items()):
+            if g != self._gen or not self._first_block.is_set():  # die laufende Aufnahme nicht
+                self._wake(r)
         self._stop_mac_system()
         for t in self._threads:
             t.join(timeout=5)
         return self.out_path
+
+    @staticmethod
+    def _wake(rec) -> None:
+        """Weckt einen in soundcards record() wartenden Recorder (macOS) mit Stille auf.
+
+        Ohne Audio-Callbacks wartet record() sonst ewig, das Gerät bliebe geöffnet und
+        jeder neue Versuch öffnete es ein weiteres Mal.
+        """
+        if rec is None or not hasattr(rec, "_queue") or not hasattr(rec, "_record_event"):
+            return
+        try:
+            au = getattr(rec, "_au", None)
+            channels = int(getattr(au, "channels", 1) or 1)
+            rec._queue.append(np.zeros((RATE * 4, channels), dtype=np.float32))
+            rec._record_event.set()
+        except Exception:  # noqa: BLE001
+            traceback.print_exc()
 
     def _stop_mac_system(self) -> None:
         if self._proc and self._proc.poll() is None:
@@ -342,6 +408,9 @@ class Recorder:
             # und nicht die Größe der gelesenen Blöcke – deshalb dort den Standard verwenden.
             blocksize = None if sys.platform == "darwin" else BLOCK
             with mic.recorder(samplerate=RATE, channels=1, blocksize=blocksize) as rec:
+                self._mic_recs[gen] = rec
+                if gen != self._gen:  # schon aufgegeben, bevor das Gerät offen war
+                    return
                 self._started.set()
                 while not self._stop.is_set():
                     m = _to_mono(rec.record(numframes=BLOCK))
@@ -378,6 +447,7 @@ class Recorder:
                 self.error = f"Das Mikrofon konnte nicht gestartet werden ({detail})."
             self._started.set()
         finally:
+            self._mic_recs.pop(gen, None)
             if wav:
                 wav.close()
             if gen == self._gen:  # ein spät aufwachender, alter Versuch schließt fremde Dateien nicht

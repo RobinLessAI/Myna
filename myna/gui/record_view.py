@@ -28,6 +28,21 @@ class _CompressWorker(QThread):
         self.done.emit(str(recorder.compress(self.wav)))
 
 
+class _StartWorker(QThread):
+    """Startet die Aufnahme im Hintergrund – die Oberfläche (und auf dem Mac CoreAudio,
+    das den Haupt-Thread nutzt) bleibt währenddessen ansprechbar."""
+    def __init__(self, rec: recorder.Recorder, parent=None):
+        super().__init__(parent)
+        self.rec = rec
+        self.error: str | None = None
+
+    def run(self) -> None:
+        try:
+            self.rec.start()
+        except Exception as e:  # noqa: BLE001
+            self.error = str(e) or type(e).__name__
+
+
 def _meter() -> QProgressBar:
     b = QProgressBar()
     b.setObjectName("Meter")
@@ -48,6 +63,8 @@ class RecordView(QWidget):
         self.settings = ctrl.settings
         self.rec: recorder.Recorder | None = None
         self._compress: _CompressWorker | None = None
+        self._starting: _StartWorker | None = None
+        self._closing = False
         self.setObjectName("Content")
         self.setAttribute(Qt.WA_StyledBackground, True)
 
@@ -155,7 +172,7 @@ class RecordView(QWidget):
     @property
     def active(self) -> bool:
         """Aufnahme läuft oder wird gerade gespeichert (dann darf nichts anderes starten)."""
-        return self.rec is not None or self._compress is not None
+        return self.rec is not None or self._compress is not None or self._starting is not None
 
     def sync(self) -> None:
         """Häkchen an die Einstellungen anpassen (können auch unter „Einstellungen“ geändert werden)."""
@@ -196,11 +213,13 @@ class RecordView(QWidget):
 
     def set_locked(self, busy: bool) -> None:
         """Während einer Verarbeitung kann keine neue Aufnahme starten."""
-        if not self.recording and not self._compress:
+        if not self.recording and not self._compress and not self._starting:
             self.btn.setEnabled(not busy and self.mic_box.currentData() is not None)
             self.state_lbl.setText("Bitte warten, bis die Verarbeitung fertig ist." if busy else "Bereit zum Aufnehmen")
 
     def toggle(self) -> None:
+        if self._starting:
+            return
         if self.rec:
             self.stop()
         else:
@@ -212,19 +231,28 @@ class RecordView(QWidget):
         mic_name = self.mic_box.currentText() if mic_id is not None else None
         rec = recorder.Recorder(mic_id, echo_cancel=self.echo.isChecked(), mic_name=mic_name)
         self.btn.setEnabled(False)
+        self.mic_box.setEnabled(False)
         self.state_lbl.setText("Aufnahme wird gestartet …")
         QApplication.setOverrideCursor(Qt.WaitCursor)
-        QApplication.processEvents()
-        try:
-            rec.start()
-        except Exception as e:  # noqa: BLE001
-            QApplication.restoreOverrideCursor()
-            self.btn.setEnabled(True)
-            self.state_lbl.setText("Bereit zum Aufnehmen")
-            QMessageBox.critical(self, "Aufnahme", str(e))
+        self._starting = _StartWorker(rec, self)
+        self._starting.finished.connect(self._started_or_failed)  # läuft im Haupt-Thread
+        self._starting.start()
+
+    def _started_or_failed(self) -> None:
+        worker, self._starting = self._starting, None
+        if worker is None:
             return
+        rec, error = worker.rec, worker.error
         QApplication.restoreOverrideCursor()
         self.btn.setEnabled(True)
+        if error or self._closing:
+            if self._closing:
+                rec.stop()
+            self.mic_box.setEnabled(True)
+            self.state_lbl.setText("Bereit zum Aufnehmen")
+            if error and not self._closing:
+                QMessageBox.critical(self, "Aufnahme", error)
+            return
         self.rec = rec
         self.warn.hide()
         self.meters.setEnabled(True)
@@ -303,6 +331,12 @@ class RecordView(QWidget):
 
     def shutdown(self) -> None:
         """Beim Beenden des Programms: laufende Aufnahme sauber speichern."""
+        self._closing = True
+        if self._starting:
+            starting, self._starting = self._starting, None
+            starting.wait(60000)
+            starting.rec.stop()
+            QApplication.restoreOverrideCursor()
         if self.rec:
             rec, self.rec = self.rec, None
             self.timer.stop()
