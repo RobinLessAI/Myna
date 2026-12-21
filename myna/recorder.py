@@ -249,7 +249,11 @@ class Recorder:
 
     def start(self) -> None:
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
-        if mac_mic_permission() == "verweigert":
+        permission = mac_mic_permission()
+        print(f"{_dt.datetime.now():%Y-%m-%d %H:%M:%S} Aufnahme startet: Mikrofon „{self.mic_name}“, "
+              f"Computer-Ton {'an' if self.capture_system else 'aus'}, Mikrofon-Freigabe: {permission}, "
+              f"System: {platform.platform()}", flush=True)
+        if permission == "verweigert":
             raise RuntimeError(MAC_MIC_DENIED)
         if self.capture_system:
             if sys.platform == "darwin":

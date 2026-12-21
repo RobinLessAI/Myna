@@ -21,6 +21,8 @@ def _setup_logging() -> None:
         log = open(path, "a", encoding="utf-8", buffering=1)
         sys.stdout = log
         sys.stderr = log
+        import datetime
+        print(f"\n=== {datetime.datetime.now():%Y-%m-%d %H:%M:%S} Myna {config.APP_VERSION} gestartet", flush=True)
 
 
 def _install_excepthook() -> None:
