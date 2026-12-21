@@ -110,16 +110,17 @@ def run(out_file: str = "selbsttest.txt") -> bool:
 
         from . import diarization
         from .transcriber import Segment
-        import sherpa_onnx
-        model = os.environ.get("MYNA_SELFTEST_SPEAKER_MODEL")
-        if not model:
-            return f"sherpa-onnx {getattr(sherpa_onnx, '__version__', '')} geladen (ohne Modell)"
         rng = np.random.default_rng(0)
         audio = (rng.standard_normal(16000 * 6) * 0.1).astype(np.float32)
+        feats = diarization.fbank(audio[:16000])
+        assert feats.shape == (100, 80) and np.isfinite(feats).all(), feats.shape
+        model = os.environ.get("MYNA_SELFTEST_SPEAKER_MODEL")
+        if not model:
+            return "Merkmale berechnet (ohne Modell)"
         segs = [Segment(0.0, 3.0, "a"), Segment(3.0, 6.0, "b")]
         d = diarization.diarize("", segs, model, tmp / "proben", audio=audio)
         assert len(d.labels) == 2, d.labels
-        return f"sherpa-onnx, {d.num_speakers} Sprecher im Testsignal"
+        return f"WeSpeaker über onnxruntime, {d.num_speakers} Sprecher im Testsignal"
 
     def assets():
         from . import config
@@ -147,7 +148,7 @@ def run(out_file: str = "selbsttest.txt") -> bool:
     check("Echo-Unterdrückung", aec)
     check("Aufnahme komprimieren (M4A)", m4a)
     check("Sprach-Erkennung (VAD/onnxruntime)", vad)
-    check("Sprechererkennung (sherpa-onnx)", speakers)
+    check("Sprechererkennung", speakers)
     check("Transkriptions-Laufzeit", ct2)
     check("Sprachmodell-Laufzeit", llama)
     check("Modellkatalog", catalog)

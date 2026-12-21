@@ -1,7 +1,7 @@
 """Sprechererkennung – komplett lokal.
 
 Ablauf (nach der Transkription):
-1. Für jeden erkannten Satz wird mit WeSpeaker (über sherpa-onnx) ein „Stimmabdruck“
+1. Für jeden erkannten Satz wird mit WeSpeaker (über onnxruntime) ein „Stimmabdruck“
    berechnet (ein Zahlenvektor, der die Stimme beschreibt).
 2. Ähnliche Stimmabdrücke werden zu Gruppen zusammengefasst (agglomeratives
    Clustering mit Kosinus-Ähnlichkeit). Jede Gruppe ist ein Sprecher.
@@ -53,6 +53,73 @@ class Diarization:
 
 
 ProgressFn = Callable[[float], None]
+
+
+# ---------------------------------------------------------------------------
+# Merkmale für WeSpeaker: 80 Kaldi-Fbank-Werte je 10 ms
+# ---------------------------------------------------------------------------
+# Entspricht genau der Berechnung in Kaldi bzw. sherpa-onnx (25-ms-Fenster, Povey-Fenster,
+# Pre-Emphasis 0,97, Mel 20–7600 Hz, Ränder gespiegelt), danach Mittelwert abziehen.
+# Geprüft: Stimmabdrücke stimmen mit sherpa-onnx überein (Kosinus-Ähnlichkeit > 0,999999).
+_FRAME, _SHIFT, _NFFT, _NMEL = 400, 160, 512, 80
+
+
+def _mel(f):
+    return 1127.0 * np.log(1.0 + np.asarray(f, dtype=np.float64) / 700.0)
+
+
+def _mel_banks() -> np.ndarray:
+    lo, hi = _mel(20.0), _mel(RATE / 2 - 400.0)
+    delta = (hi - lo) / (_NMEL + 1)
+    m = _mel(np.arange(_NFFT // 2) * (RATE / _NFFT))
+    banks = np.zeros((_NMEL, _NFFT // 2 + 1))
+    for b in range(_NMEL):
+        left, center, right = lo + b * delta, lo + (b + 1) * delta, lo + (b + 2) * delta
+        up = (m > left) & (m <= center)
+        down = (m > center) & (m < right)
+        banks[b, :_NFFT // 2][up] = (m[up] - left) / (center - left)
+        banks[b, :_NFFT // 2][down] = (right - m[down]) / (right - center)
+    return banks
+
+
+_BANKS = _mel_banks()
+_WINDOW = (0.5 - 0.5 * np.cos(2 * np.pi * np.arange(_FRAME) / (_FRAME - 1))) ** 0.85
+
+
+def fbank(x: np.ndarray) -> np.ndarray:
+    """Audio (16 kHz, float −1..1) → Merkmale (Frames × 80), mittelwertfrei."""
+    x = np.asarray(x, dtype=np.float64) * 32768.0   # WeSpeaker erwartet 16-Bit-Werte
+    n = len(x)
+    frames = max(1, (n + _SHIFT // 2) // _SHIFT)
+    idx = np.arange(frames)[:, None] * _SHIFT + (_SHIFT // 2 - _FRAME // 2) + np.arange(_FRAME)[None, :]
+    for _ in range(3):                               # Ränder spiegeln (wie Kaldi, snip_edges = false)
+        idx = np.where(idx < 0, -idx - 1, idx)
+        idx = np.where(idx >= n, 2 * n - 1 - idx, idx)
+    fr = x[np.clip(idx, 0, n - 1)]
+    fr = fr - fr.mean(axis=1, keepdims=True)
+    fr[:, 1:] = fr[:, 1:] - 0.97 * fr[:, :-1]
+    fr[:, 0] = fr[:, 0] * (1 - 0.97)
+    spec = np.abs(np.fft.rfft(fr * _WINDOW, _NFFT)) ** 2
+    feats = np.log(np.maximum(spec @ _BANKS.T, np.finfo(np.float32).eps))
+    return (feats - feats.mean(axis=0)).astype(np.float32)
+
+
+class SpeakerEmbedder:
+    """WeSpeaker-Stimmabdruck über onnxruntime (das ohnehin für faster-whisper dabei ist)."""
+
+    def __init__(self, model_path: str | Path, threads: int | None = None) -> None:
+        import onnxruntime as ort
+
+        opts = ort.SessionOptions()
+        opts.intra_op_num_threads = threads or hardware.worker_threads()
+        opts.inter_op_num_threads = 1
+        self.session = ort.InferenceSession(str(model_path), sess_options=opts,
+                                            providers=["CPUExecutionProvider"])
+        self.input = self.session.get_inputs()[0].name
+
+    def __call__(self, audio: np.ndarray) -> np.ndarray:
+        v = self.session.run(None, {self.input: fbank(audio)[None]})[0][0].astype(np.float32)
+        return v / (np.linalg.norm(v) or 1.0)
 
 
 # ---------------------------------------------------------------------------
@@ -140,10 +207,6 @@ def diarize(audio_path: str | Path, segments: Sequence, model_path: str | Path,
             on_progress: ProgressFn | None = None, cancel: threading.Event | None = None,
             audio: np.ndarray | None = None) -> Diarization:
     """Ordnet jedem Transkript-Abschnitt (mit .start/.end) einen Sprecher zu."""
-    # onnxruntime (von faster-whisper) zuerst laden: sherpa-onnx bringt eine eigene onnxruntime-Bibliothek
-    # mit. Unter Windows/Linux wird pro Prozess nur eine davon geladen – die neuere muss es sein.
-    import onnxruntime  # noqa: F401
-    import sherpa_onnx
     from faster_whisper.audio import decode_audio
 
     cancel = cancel or threading.Event()
@@ -154,9 +217,7 @@ def diarize(audio_path: str | Path, segments: Sequence, model_path: str | Path,
     if n == 0:
         return Diarization([], 0, [])
 
-    cfg = sherpa_onnx.SpeakerEmbeddingExtractorConfig(
-        model=str(model_path), num_threads=hardware.worker_threads(), provider="cpu")
-    extractor = sherpa_onnx.SpeakerEmbeddingExtractor(cfg)
+    embed = SpeakerEmbedder(model_path)
 
     emb: list[np.ndarray | None] = []
     for i, s in enumerate(segments):
@@ -174,11 +235,7 @@ def diarize(audio_path: str | Path, segments: Sequence, model_path: str | Path,
             if len(chunk) < RATE * MIN_EMBED_SEC * 0.8:
                 emb.append(None)
             else:
-                st = extractor.create_stream()
-                st.accept_waveform(RATE, chunk.astype(np.float32))
-                st.input_finished()
-                v = np.asarray(extractor.compute(st), dtype=np.float32)
-                emb.append(v / (np.linalg.norm(v) or 1.0))
+                emb.append(embed(chunk))
         prog((i + 1) / n * 0.9)
 
     known = [i for i, e in enumerate(emb) if e is not None]

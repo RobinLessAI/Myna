@@ -47,6 +47,24 @@ def _install_excepthook() -> None:
     sys.excepthook = hook
 
 
+def _install_german(app) -> None:
+    """Standard-Schaltflächen von Qt („Yes“, „No“, „Cancel“) auf Deutsch."""
+    from pathlib import Path
+
+    from PySide6.QtCore import QLibraryInfo, QTranslator
+
+    dirs = [QLibraryInfo.path(QLibraryInfo.LibraryPath.TranslationsPath)]
+    base = Path(getattr(sys, "_MEIPASS", ""))
+    if base.name:
+        dirs += [str(base / "PySide6" / "Qt" / "translations"), str(base / "PySide6" / "translations")]
+    tr = QTranslator(app)
+    for d in dirs:
+        if d and tr.load("qtbase_de", d):
+            app.installTranslator(tr)
+            app._translator = tr  # Referenz halten
+            return
+
+
 def main() -> None:
     config.force_offline()  # vor allen anderen Importen: keine Netzwerkzugriffe durch Bibliotheken
     selftest_mode = "--selbsttest" in sys.argv
@@ -71,6 +89,7 @@ def main() -> None:
     app.setApplicationVersion(config.APP_VERSION)
     app.setOrganizationName(config.APP_AUTHOR)
     app.setStyle("Fusion")
+    _install_german(app)
     from .gui import icons, theme
     theme.apply(app)
     app.setWindowIcon(icons.logo_icon())

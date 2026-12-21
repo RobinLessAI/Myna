@@ -4,7 +4,7 @@ Lokale Transkription mit Sprechererkennung und Zusammenfassung nach Vorlagen, ko
 Für Windows, macOS (Apple-Chip und Intel) und Linux.
 
 - **Transkription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (Whisper large-v3-turbo / small)
-- **Sprechererkennung:** [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx) mit WeSpeaker ResNet34, Stimmproben zum Benennen
+- **Sprechererkennung:** WeSpeaker ResNet34 über ONNX Runtime, Stimmproben zum Benennen
 - **Zusammenfassung:** [llama.cpp](https://github.com/ggml-org/llama.cpp) mit Qwen3-Modellen (Apache 2.0)
 - **Oberfläche:** Qt for Python (PySide6)
 - **Aufnahme:** Mikrofon + Computer-Ton (Windows: WASAPI-Loopback, Mac: ScreenCaptureKit-Hilfsprogramm,

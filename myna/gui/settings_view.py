@@ -115,7 +115,7 @@ class SettingsView(QWidget):
         spk = models.speaker_model() or {}
         sl.addWidget(_model_line(spk.get("name", "–"),
                                  f"{spk.get('publisher', '')} · {spk.get('license', '')} · "
-                                 f"{gb(float(spk.get('size_gb', 0)))} · läuft über sherpa-onnx", "Stimmerkennung"), 1)
+                                 f"{gb(float(spk.get('size_gb', 0)))} · läuft über onnxruntime", "Stimmerkennung"), 1)
         self.spk_state = label("", "Small")
         sl.addWidget(self.spk_state)
         self.spk_dl = button("Herunterladen", "Primary", "download", slot=ctrl.download_speaker_model)

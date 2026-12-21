@@ -62,7 +62,7 @@ class InfoDialog(QDialog):
         lay.addWidget(links)
         lay.addSpacing(10)
         oss = label("Myna verwendet Open-Source-Software, u. a. Whisper, faster-whisper, llama.cpp, Qwen3, "
-                    "sherpa-onnx, WeSpeaker und Qt.", "Small", wrap=True)
+                    "WeSpeaker und Qt.", "Small", wrap=True)
         oss.setAlignment(Qt.AlignCenter)
         lay.addWidget(oss)
         lic = button("Lizenzen anzeigen", "Ghost", slot=self._licenses)
