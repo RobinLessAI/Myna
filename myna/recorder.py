@@ -128,6 +128,29 @@ MAC_MIC_SILENT = (
     "von Myna auf, die Mikrofon-Freigabe zurücksetzen (siehe Anleitung, „Häufige Fragen“).")
 
 
+def _avfoundation():
+    """macOS: (objc_msgSend-Fabrik, sel_registerName, AVCaptureDevice, AVMediaTypeAudio) über ctypes."""
+    import ctypes
+
+    avf = ctypes.CDLL("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")
+    objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
+    objc.objc_getClass.restype = ctypes.c_void_p
+    objc.objc_getClass.argtypes = [ctypes.c_char_p]
+    objc.sel_registerName.restype = ctypes.c_void_p
+    objc.sel_registerName.argtypes = [ctypes.c_char_p]
+    addr = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+
+    def msg(restype, *argtypes):
+        # objc_msgSend muss (auf Apple-Chips zwingend) mit der genauen Signatur aufgerufen werden
+        return ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *argtypes)(addr)
+
+    cls = objc.objc_getClass(b"AVCaptureDevice")
+    media = ctypes.c_void_p.in_dll(avf, "AVMediaTypeAudio").value
+    if not cls or not media:
+        raise OSError("AVFoundation nicht verfügbar")
+    return msg, objc.sel_registerName, cls, media
+
+
 def mac_mic_permission() -> str:
     """macOS: Mikrofon-Freigabe für Myna – „erlaubt“, „verweigert“, „offen“ oder „unbekannt“.
 
@@ -139,24 +162,68 @@ def mac_mic_permission() -> str:
     try:
         import ctypes
 
-        avf = ctypes.CDLL("/System/Library/Frameworks/AVFoundation.framework/AVFoundation")
-        objc = ctypes.CDLL("/usr/lib/libobjc.A.dylib")
-        objc.objc_getClass.restype = ctypes.c_void_p
-        objc.objc_getClass.argtypes = [ctypes.c_char_p]
-        objc.sel_registerName.restype = ctypes.c_void_p
-        objc.sel_registerName.argtypes = [ctypes.c_char_p]
-        # objc_msgSend muss (auf Apple-Chips zwingend) mit der genauen Signatur aufgerufen werden
-        send = ctypes.CFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(
-            ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value)
-        cls = objc.objc_getClass(b"AVCaptureDevice")
-        media = ctypes.c_void_p.in_dll(avf, "AVMediaTypeAudio").value
-        if not cls or not media:
-            return "unbekannt"
-        status = send(cls, objc.sel_registerName(b"authorizationStatusForMediaType:"), media)
+        msg, sel, cls, media = _avfoundation()
+        status = msg(ctypes.c_long, ctypes.c_void_p)(cls, sel(b"authorizationStatusForMediaType:"), media)
     except Exception:  # noqa: BLE001
         traceback.print_exc()
         return "unbekannt"
     return {0: "offen", 1: "verweigert", 2: "verweigert", 3: "erlaubt"}.get(status, "unbekannt")
+
+
+_access_keep: list = []  # Block und Rückruf am Leben halten (macOS ruft sie später auf)
+_access_asked = False
+
+
+def mac_request_mic_access(timeout: float = 30.0) -> str:
+    """macOS: fragt die Mikrofon-Freigabe ausdrücklich an (Dialog „Myna möchte auf das Mikrofon
+    zugreifen“) und wartet auf die Antwort. Ergebnis wie mac_mic_permission().
+
+    Ohne diese Anfrage bleibt die Freigabe bei manchen macOS-Versionen „offen“: Der Dialog
+    erscheint nicht, und CoreAudio hält das Mikrofon bei jeder Aufnahme einige Sekunden zurück.
+    Aufruf: [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL)]
+    – der Block wird hier von Hand als globaler Block gebaut (keine zusätzlichen Pakete).
+    """
+    global _access_asked
+    if sys.platform != "darwin":
+        return "unbekannt"
+    if _access_asked:  # nur einmal je Programmstart fragen (falls macOS keinen Dialog zeigt)
+        return mac_mic_permission()
+    _access_asked = True
+    try:
+        import ctypes
+
+        msg, sel, cls, media = _avfoundation()
+        done = threading.Event()
+        answer: list[bool] = []
+
+        INVOKE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_bool)
+
+        def invoke(_block, granted):
+            answer.append(bool(granted))
+            done.set()
+
+        class _Descriptor(ctypes.Structure):
+            _fields_ = [("reserved", ctypes.c_ulong), ("size", ctypes.c_ulong)]
+
+        class _Block(ctypes.Structure):
+            _fields_ = [("isa", ctypes.c_void_p), ("flags", ctypes.c_int32), ("reserved", ctypes.c_int32),
+                        ("invoke", INVOKE), ("descriptor", ctypes.POINTER(_Descriptor))]
+
+        libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+        isa = ctypes.addressof(ctypes.c_void_p.in_dll(libsystem, "_NSConcreteGlobalBlock"))
+        callback = INVOKE(invoke)
+        descriptor = _Descriptor(0, ctypes.sizeof(_Block))
+        block = _Block(isa, 1 << 28, 0, callback, ctypes.pointer(descriptor))  # BLOCK_IS_GLOBAL
+        _access_keep.append((callback, descriptor, block))
+        msg(None, ctypes.c_void_p, ctypes.c_void_p)(
+            cls, sel(b"requestAccessForMediaType:completionHandler:"), media, ctypes.addressof(block))
+        if not done.wait(timeout):
+            print("Mikrofon-Freigabe: keine Antwort auf die Anfrage", flush=True)
+        else:
+            print(f"Mikrofon-Freigabe angefragt: {'erlaubt' if answer[0] else 'abgelehnt'}", flush=True)
+    except Exception:  # noqa: BLE001
+        traceback.print_exc()
+    return mac_mic_permission()
 
 
 def recordings_dir() -> Path:
@@ -293,6 +360,10 @@ class Recorder:
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
         prepare_mac_audio()
         permission = mac_mic_permission()
+        if permission == "offen":
+            # macOS hat noch nicht gefragt: jetzt ausdrücklich fragen, sonst hält CoreAudio das
+            # Mikrofon bei jeder Aufnahme zurück (mehrere Startversuche, langer Start).
+            permission = mac_request_mic_access()
         print(f"{_dt.datetime.now():%Y-%m-%d %H:%M:%S} Aufnahme startet: Mikrofon „{self.mic_name}“, "
               f"Computer-Ton {'an' if self.capture_system else 'aus'}, Mikrofon-Freigabe: {permission}, "
               f"System: {platform.platform()}", flush=True)
@@ -349,9 +420,11 @@ class Recorder:
                 raise RuntimeError(self.error)
             if self._first_block.wait(self.FIRST_BLOCK_TIMEOUT):
                 self._threads.append(t)
+                print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon liefert Ton (Versuch {attempt})", flush=True)
                 return True
             # hängender Versuch: aufwecken, damit er das Mikrofon wieder freigibt (er schreibt nichts mehr)
-            print(f"Mikrofon liefert keinen Ton (Versuch {attempt}) – starte neu", flush=True)
+            print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon liefert keinen Ton (Versuch {attempt}) – starte neu",
+                  flush=True)
             self._gen += 1
             self._wake(self._mic_recs.pop(gen, None))
         return False

@@ -232,7 +232,8 @@ class RecordView(QWidget):
         rec = recorder.Recorder(mic_id, echo_cancel=self.echo.isChecked(), mic_name=mic_name)
         self.btn.setEnabled(False)
         self.mic_box.setEnabled(False)
-        self.state_lbl.setText("Aufnahme wird gestartet …")
+        self.state_lbl.setText("Bitte den Zugriff auf das Mikrofon erlauben …"
+                               if recorder.mac_mic_permission() == "offen" else "Aufnahme wird gestartet …")
         QApplication.setOverrideCursor(Qt.WaitCursor)
         self._starting = _StartWorker(rec, self)
         self._starting.finished.connect(self._started_or_failed)  # läuft im Haupt-Thread
