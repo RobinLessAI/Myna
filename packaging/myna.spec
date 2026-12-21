@@ -45,7 +45,9 @@ a = Analysis(
 )
 pyz = PYZ(a.pure)
 
-icon = str(ROOT / "packaging" / "icon.png")  # PyInstaller wandelt PNG mit Pillow in .ico/.icns um
+# PyInstaller wandelt PNG mit Pillow in .ico/.icns um. Der Mac bekommt eine eigene Fassung
+# nach Apples Raster (Kachel mit Rand und Schatten), sonst wirkt das Symbol im Dock zu groß.
+icon = str(ROOT / "packaging" / ("icon_mac.png" if sys.platform == "darwin" else "icon.png"))
 
 exe = EXE(
     pyz, a.scripts, [],
