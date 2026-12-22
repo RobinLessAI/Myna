@@ -359,7 +359,7 @@ def _clock(sec: float) -> str:
 class Recorder:
     # Wartezeit je Startversuch, bis das Mikrofon Daten liefert. Normal sind Bruchteile einer
     # Sekunde; Bluetooth-Geräte brauchen länger, deshalb wächst die Geduld mit jedem Versuch.
-    TIMEOUTS = (4.0, 6.0, 9.0)
+    TIMEOUTS = (3.0, 5.0, 8.0)
     PERMISSION_WAIT = 30.0   # Mac: so lange weiter versuchen, solange der Freigabe-Dialog offen ist
     STALL_AFTER = 2.0        # so lange keine Daten während der Aufnahme = Mikrofon ausgefallen
     MAX_GAP = 5.0            # längere Sprünge der Uhr (Ruhezustand) nicht mit Stille auffüllen

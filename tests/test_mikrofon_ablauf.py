@@ -141,6 +141,31 @@ def test_stille_bis_zur_freigabe_oeffnet_das_mikrofon_neu(tmp_path, mikrofone, m
     rec.stop()
 
 
+def test_offene_freigabe_spaeter_versuch_behaelt_den_computer_ton(tmp_path, mikrofone, mac, monkeypatch):
+    """So verhielt sich ein echter Mac: Freigabe dauerhaft offen, erst ein späterer Versuch liefert Ton."""
+    monkeypatch.setattr(recorder.Recorder, "TIMEOUTS", (0.2, 0.2, 0.2))
+    helfer = types.SimpleNamespace(laeuft=True)
+    proc = types.SimpleNamespace(poll=lambda: None if helfer.laeuft else 0, wait=lambda t=None: 0,
+                                 stdin=types.SimpleNamespace(close=lambda: setattr(helfer, "laeuft", False)))
+    monkeypatch.setattr(recorder.Recorder, "_start_mac_system",
+                        lambda self: (setattr(self, "_proc", proc), self._sys_ready.set()))
+    geraet = mikrofone[0]
+    geraet.modus = "haengt"
+    oeffnen = geraet.recorder
+
+    def recorder_(**k):
+        if geraet.geoeffnet == 2:       # erst das dritte Öffnen klappt
+            geraet.modus = "ton"
+        return oeffnen(**k)
+
+    geraet.recorder = recorder_
+    rec = recorder.Recorder("1", out_path=tmp_path / "a.wav", echo_cancel=False)
+    rec.start()
+    assert geraet.geoeffnet == 3 and helfer.laeuft and rec.capture_system and not rec.system_warning
+    rec.stop()
+    assert not helfer.laeuft
+
+
 # ------------------------------------------------------------------ Start
 def test_start_laesst_sich_abbrechen(tmp_path, mikrofone):
     mikrofone[0].modus = "haengt"
