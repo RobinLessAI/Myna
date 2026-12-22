@@ -27,6 +27,7 @@ import traceback
 import wave
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 
@@ -171,59 +172,85 @@ def mac_mic_permission() -> str:
 
 
 _access_keep: list = []  # Block und Rückruf am Leben halten (macOS ruft sie später auf)
-_access_asked = False
+_access_asked_at: float | None = None
 
 
-def mac_request_mic_access(timeout: float = 30.0) -> str:
-    """macOS: fragt die Mikrofon-Freigabe ausdrücklich an (Dialog „Myna möchte auf das Mikrofon
-    zugreifen“) und wartet auf die Antwort. Ergebnis wie mac_mic_permission().
+def _send_access_request(on_answer: Callable[[bool], None]) -> None:
+    """[AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL)]
 
-    Ohne diese Anfrage bleibt die Freigabe bei manchen macOS-Versionen „offen“: Der Dialog
-    erscheint nicht, und CoreAudio hält das Mikrofon bei jeder Aufnahme einige Sekunden zurück.
-    Aufruf: [AVCaptureDevice requestAccessForMediaType:AVMediaTypeAudio completionHandler:^(BOOL)]
-    – der Block wird hier von Hand als globaler Block gebaut (keine zusätzlichen Pakete).
+    Kehrt sofort zurück; macOS ruft on_answer später aus einem eigenen Thread auf. Der Block wird
+    von Hand als globaler Block gebaut (keine zusätzlichen Pakete).
     """
-    global _access_asked
-    if sys.platform != "darwin":
-        return "unbekannt"
-    if _access_asked:  # nur einmal je Programmstart fragen (falls macOS keinen Dialog zeigt)
-        return mac_mic_permission()
-    _access_asked = True
+    import ctypes
+
+    msg, sel, cls, media = _avfoundation()
+    INVOKE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_bool)
+
+    class _Descriptor(ctypes.Structure):
+        _fields_ = [("reserved", ctypes.c_ulong), ("size", ctypes.c_ulong)]
+
+    class _Block(ctypes.Structure):
+        _fields_ = [("isa", ctypes.c_void_p), ("flags", ctypes.c_int32), ("reserved", ctypes.c_int32),
+                    ("invoke", INVOKE), ("descriptor", ctypes.POINTER(_Descriptor))]
+
+    libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
+    isa = ctypes.addressof(ctypes.c_void_p.in_dll(libsystem, "_NSConcreteGlobalBlock"))
+    callback = INVOKE(lambda _block, granted: on_answer(bool(granted)))
+    descriptor = _Descriptor(0, ctypes.sizeof(_Block))
+    block = _Block(isa, 1 << 28, 0, callback, ctypes.pointer(descriptor))  # BLOCK_IS_GLOBAL
+    _access_keep.append((callback, descriptor, block))
+    msg(None, ctypes.c_void_p, ctypes.c_void_p)(
+        cls, sel(b"requestAccessForMediaType:completionHandler:"), media, ctypes.addressof(block))
+
+
+def mac_request_mic_access() -> None:
+    """macOS: fragt die Mikrofon-Freigabe an (Dialog „Myna möchte auf das Mikrofon zugreifen“).
+
+    Wartet bewusst NICHT auf die Antwort: Zeigt macOS keinen Dialog, bliebe die Aufnahme sonst
+    hängen. Das Ergebnis liefert mac_mic_permission(). Gefragt wird einmal je Programmstart.
+    """
+    global _access_asked_at
+    if sys.platform != "darwin" or _access_asked_at is not None or mac_mic_permission() != "offen":
+        return
+    asked = _access_asked_at = time.monotonic()
+
+    def answered(granted: bool) -> None:
+        print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon-Freigabe {'erlaubt' if granted else 'abgelehnt'} "
+              f"(Antwort nach {time.monotonic() - asked:.1f} s)", flush=True)
+
+    print(f"{_dt.datetime.now():%Y-%m-%d %H:%M:%S} Mikrofon-Freigabe ist offen – frage macOS", flush=True)
     try:
-        import ctypes
-
-        msg, sel, cls, media = _avfoundation()
-        done = threading.Event()
-        answer: list[bool] = []
-
-        INVOKE = ctypes.CFUNCTYPE(None, ctypes.c_void_p, ctypes.c_bool)
-
-        def invoke(_block, granted):
-            answer.append(bool(granted))
-            done.set()
-
-        class _Descriptor(ctypes.Structure):
-            _fields_ = [("reserved", ctypes.c_ulong), ("size", ctypes.c_ulong)]
-
-        class _Block(ctypes.Structure):
-            _fields_ = [("isa", ctypes.c_void_p), ("flags", ctypes.c_int32), ("reserved", ctypes.c_int32),
-                        ("invoke", INVOKE), ("descriptor", ctypes.POINTER(_Descriptor))]
-
-        libsystem = ctypes.CDLL("/usr/lib/libSystem.B.dylib")
-        isa = ctypes.addressof(ctypes.c_void_p.in_dll(libsystem, "_NSConcreteGlobalBlock"))
-        callback = INVOKE(invoke)
-        descriptor = _Descriptor(0, ctypes.sizeof(_Block))
-        block = _Block(isa, 1 << 28, 0, callback, ctypes.pointer(descriptor))  # BLOCK_IS_GLOBAL
-        _access_keep.append((callback, descriptor, block))
-        msg(None, ctypes.c_void_p, ctypes.c_void_p)(
-            cls, sel(b"requestAccessForMediaType:completionHandler:"), media, ctypes.addressof(block))
-        if not done.wait(timeout):
-            print("Mikrofon-Freigabe: keine Antwort auf die Anfrage", flush=True)
-        else:
-            print(f"Mikrofon-Freigabe angefragt: {'erlaubt' if answer[0] else 'abgelehnt'}", flush=True)
+        _send_access_request(answered)
     except Exception:  # noqa: BLE001
         traceback.print_exc()
-    return mac_mic_permission()
+
+
+def mac_mic_request_age() -> float:
+    """Sekunden seit der Anfrage der Mikrofon-Freigabe (0 = noch nicht gefragt)."""
+    return time.monotonic() - _access_asked_at if _access_asked_at is not None else 0.0
+
+
+def mac_reset_mic_access() -> bool:
+    """macOS: vergisst die gespeicherte Mikrofon-Freigabe von Myna und fragt neu.
+
+    Hilft, wenn macOS noch eine Freigabe für eine ältere Programmversion gespeichert hat: Die gilt
+    dann nicht mehr, und trotzdem erscheint kein Dialog. Nur auf ausdrücklichen Klick.
+    """
+    global _access_asked_at
+    if sys.platform != "darwin":
+        return False
+    try:
+        r = subprocess.run(["/usr/bin/tccutil", "reset", "Microphone", config.BUNDLE_ID],
+                           capture_output=True, text=True, timeout=10)
+        print(f"Mikrofon-Freigabe zurückgesetzt: {(r.stdout or r.stderr).strip()}", flush=True)
+        ok = r.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        traceback.print_exc()
+        return False
+    if ok:
+        _access_asked_at = None
+        mac_request_mic_access()
+    return ok
 
 
 def recordings_dir() -> Path:
@@ -316,12 +343,33 @@ class _SysBuffer:
         return out
 
 
+class StartCancelled(Exception):
+    """Der Start der Aufnahme wurde vom Benutzer abgebrochen (kein Fehler)."""
+
+
+class _WriteError(Exception):
+    """Die Aufnahmedatei lässt sich nicht (weiter) schreiben, z. B. Festplatte voll."""
+
+
+def _clock(sec: float) -> str:
+    sec = int(sec)
+    return f"{sec // 3600:02d}:{sec % 3600 // 60:02d}:{sec % 60:02d}"
+
+
 class Recorder:
+    # Wartezeit je Startversuch, bis das Mikrofon Daten liefert. Normal sind Bruchteile einer
+    # Sekunde; Bluetooth-Geräte brauchen länger, deshalb wächst die Geduld mit jedem Versuch.
+    TIMEOUTS = (4.0, 6.0, 9.0)
+    PERMISSION_WAIT = 30.0   # Mac: so lange weiter versuchen, solange der Freigabe-Dialog offen ist
+    STALL_AFTER = 2.0        # so lange keine Daten während der Aufnahme = Mikrofon ausgefallen
+    MAX_GAP = 5.0            # längere Sprünge der Uhr (Ruhezustand) nicht mit Stille auffüllen
+
     def __init__(self, mic_id: str | None, out_path: Path | None = None,
                  capture_system: bool = True, echo_cancel: bool = True,
                  debug_dir: Path | None = None, mic_name: str | None = None) -> None:
         self.mic_id = mic_id
         self.mic_name = mic_name
+        self.active_mic = mic_name  # Name des Mikrofons, das gerade wirklich aufnimmt
         self.echo_cancel = echo_cancel
         self.echo_active = False
         self.debug_dir = debug_dir  # nur für Tests: einzelne Spuren zusätzlich speichern
@@ -329,20 +377,31 @@ class Recorder:
         self.capture_system = capture_system
         self.mic_level = 0.0
         self.mic_peak = 0.0      # höchster Mikrofonpegel bisher (erkennt ein stummes Mikrofon)
+        self.mic_sound = False   # kam schon irgendein Ton? (nur Nullen = stumm oder nicht freigegeben)
+        self.mic_lost = False    # Mikrofon mitten in der Aufnahme ausgefallen
+        self.mic_warning: str | None = None    # Hinweis zu einem Ausfall des Mikrofons
         self.sys_level = 0.0
         self.frames = 0
         self.error: str | None = None          # schwerer Fehler (Aufnahme unmöglich)
         self.system_warning: str | None = None  # Computer-Audio nicht verfügbar
         self.system_active = False
         self._stop = threading.Event()
+        self._cancelled = threading.Event()
         self._sys = _SysBuffer()
         self._threads: list[threading.Thread] = []
+        self._mic_thread: threading.Thread | None = None
         self._proc: subprocess.Popen | None = None
-        self._started = threading.Event()
-        self._first_block = threading.Event()  # das Mikrofon liefert wirklich Ton
+        self._first_block = threading.Event()  # das Mikrofon liefert Daten
         self._sys_ready = threading.Event()    # macOS: Hilfsprogramm für den Computer-Ton bereit
+        self._lock = threading.RLock()         # schützt alles, was mit der Aufnahmedatei zu tun hat
         self._gen = 0                          # Startversuch; ältere, hängende Versuche schreiben nichts
         self._mic_recs: dict[int, object] = {}  # offene soundcard-Recorder je Startversuch
+        self._wav = None
+        self._pending = np.zeros(0, dtype=np.float32)  # Mikrofonton, der noch auf den Computer-Ton wartet
+        self._last_block = 0.0                 # Zeitpunkt des letzten Mikrofon-Blocks
+        self._mic_failed = False               # Mikrofon meldet einen Fehler (z. B. abgezogen)
+        self._awaiting = False                 # Mac: Freigabe-Dialog ist noch unbeantwortet
+        self._t0 = time.monotonic()
         self._debug: dict = {}
         self._apm = None
         self._detector = EchoDetector()
@@ -352,92 +411,168 @@ class Recorder:
     def seconds(self) -> float:
         return self.frames / RATE
 
-    # ------------------------------------------------------------------
-    MIC_TRIES = 3
-    FIRST_BLOCK_TIMEOUT = 4.0
-
+    # ------------------------------------------------------------------ Start
     def start(self) -> None:
+        """Startet die Aufnahme und kehrt zurück, sobald das Mikrofon Daten liefert."""
+        try:
+            self._start()
+        except BaseException:
+            self.stop()
+            self.out_path.unlink(missing_ok=True)  # es gibt noch nichts Brauchbares
+            raise
+        t = threading.Thread(target=self._watch, name="mikrofon-wache", daemon=True)
+        t.start()
+        self._threads.append(t)
+
+    def cancel(self) -> None:
+        """Bricht einen laufenden Start ab: start() räumt auf und meldet StartCancelled."""
+        self._cancelled.set()
+
+    @property
+    def cancelled(self) -> bool:
+        return self._cancelled.is_set()
+
+    def _start(self) -> None:
+        self._t0 = time.monotonic()
         self.out_path.parent.mkdir(parents=True, exist_ok=True)
         prepare_mac_audio()
         permission = mac_mic_permission()
-        if permission == "offen":
-            # macOS hat noch nicht gefragt: jetzt ausdrücklich fragen, sonst hält CoreAudio das
-            # Mikrofon bei jeder Aufnahme zurück (mehrere Startversuche, langer Start).
-            permission = mac_request_mic_access()
         print(f"{_dt.datetime.now():%Y-%m-%d %H:%M:%S} Aufnahme startet: Mikrofon „{self.mic_name}“, "
               f"Computer-Ton {'an' if self.capture_system else 'aus'}, Mikrofon-Freigabe: {permission}, "
               f"System: {platform.platform()}", flush=True)
         if permission == "verweigert":
             raise RuntimeError(MAC_MIC_DENIED)
+        if permission == "offen":
+            self._awaiting = True
+            mac_request_mic_access()  # falls noch nicht geschehen; wartet nicht auf die Antwort
         if self.capture_system:
             if sys.platform == "darwin":
                 self._start_mac_system()
                 # Das Hilfsprogramm legt ein Audio-Gerät an. Startet das Mikrofon genau in diesem
                 # Moment, liefert macOS manchmal keinen Ton – deshalb erst auf das Hilfsprogramm warten.
-                self._sys_ready.wait(5)
+                self._wait(self._sys_ready, 5)
             else:
                 t = threading.Thread(target=self._loopback_loop, name="computer-audio", daemon=True)
                 t.start()
                 self._threads.append(t)
-        if self._start_mic(self.MIC_TRIES):
-            return
-        if self._proc is not None:
+        # Mit Mac-Hilfsprogramm bleibt der letzte, geduldigste Versuch für den Start ohne Computer-Ton
+        timeouts = self.TIMEOUTS[:-1] if self._proc is not None else self.TIMEOUTS
+        give_up = time.monotonic() + self.PERMISSION_WAIT
+        while True:
+            awaiting = self._awaiting
+            if self._start_mic(timeouts):
+                return
+            permission = mac_mic_permission()
+            if awaiting and permission == "erlaubt":
+                self._awaiting = False
+                continue    # gerade erst freigegeben: mit frischen Versuchen weiter
+            # Freigabe-Dialog noch unbeantwortet: weiter versuchen statt aufgeben
+            if permission != "offen" or time.monotonic() >= give_up:
+                break
+        if self._proc is not None and permission != "verweigert":
             # Mac: Blockiert das Hilfsprogramm für den Computer-Ton das Mikrofon, wenigstens
             # das Mikrofon aufnehmen, statt gar nicht aufzunehmen.
-            print("Mikrofon liefert mit Computer-Ton keinen Ton – versuche es ohne Computer-Ton", flush=True)
-            self._stop_mac_system()
+            print("Mikrofon liefert mit Computer-Ton keine Daten – versuche es ohne Computer-Ton", flush=True)
             self.capture_system = False
-            if self._start_mic(1):
+            self._stop_mac_system()
+            if self._start_mic(self.TIMEOUTS[-1:]):
                 self.system_warning = ("Das Mikrofon lieferte zusammen mit dem Computer-Ton keinen Ton. "
                                        "Es wird nur das Mikrofon aufgenommen. Hilft meist: den Mac neu starten.")
                 return
-        self.stop()
         permission = mac_mic_permission()
-        print(f"Mikrofon liefert keinen Ton (Mikrofon-Freigabe: {permission})", flush=True)
+        print(f"Mikrofon liefert keine Daten (Mikrofon-Freigabe: {permission})", flush=True)
         if permission == "verweigert":
             raise RuntimeError(MAC_MIC_DENIED)
         if permission == "offen":
-            raise RuntimeError("macOS fragt nach der Freigabe für das Mikrofon. Bitte „Erlauben“ "
-                               "wählen und die Aufnahme danach erneut starten.")
+            raise RuntimeError("macOS hat das Mikrofon noch nicht für Myna freigegeben. Bitte im Fenster von "
+                               "macOS „Erlauben“ wählen und die Aufnahme danach erneut starten. Erscheint kein "
+                               "Fenster, auf der Seite „Aufnehmen“ auf „Freigabe zurücksetzen“ klicken.")
         if sys.platform == "darwin":
             raise RuntimeError(MAC_MIC_SILENT)
         raise RuntimeError("Das Mikrofon liefert keinen Ton. Bitte ein anderes Mikrofon wählen "
                            "oder Myna neu starten.")
 
-    def _start_mic(self, tries: int) -> bool:
-        """Startet das Mikrofon; True, sobald es wirklich Ton liefert."""
-        for attempt in range(1, tries + 1):
+    def _wait(self, event: threading.Event, timeout: float) -> bool:
+        """Wartet auf event; endet vorzeitig bei einem Fehler, einem Abbruch oder einer Antwort auf
+        den Freigabe-Dialog (dann muss das Mikrofon neu geöffnet werden)."""
+        end = time.monotonic() + timeout
+        next_check = 0.0
+        while not event.wait(0.02):
+            now = time.monotonic()
+            if self._cancelled.is_set():
+                raise StartCancelled()
+            if self.error or now >= end:
+                break
+            if self._awaiting and now >= next_check:
+                if mac_mic_permission() != "offen":
+                    break
+                next_check = now + 0.25
+        return event.is_set()
+
+    def _open_mic_thread(self) -> None:
+        """Startet einen neuen Versuch; ein älterer gibt das Mikrofon frei und schreibt nichts mehr."""
+        with self._lock:
+            old = self._mic_recs.pop(self._gen, None)
             self._gen += 1
-            gen = self._gen
-            self._started.clear()
             self._first_block.clear()
-            t = threading.Thread(target=self._mic_loop, args=(self._gen,), name="mikrofon", daemon=True)
-            t.start()
-            self._started.wait(5)  # kurz warten, ob das Mikrofon startet
+            self._mic_failed = False
+            gen = self._gen
+        self._wake(old)
+        self._mic_thread = threading.Thread(target=self._mic_loop, args=(gen,), name="mikrofon", daemon=True)
+        self._mic_thread.start()
+
+    def _start_mic(self, timeouts) -> bool:
+        """Startet das Mikrofon; True, sobald es Daten liefert."""
+        for attempt, timeout in enumerate(timeouts, 1):
+            self._open_mic_thread()
+            ok = self._wait(self._first_block, timeout)
             if self.error:
-                self._threads.append(t)
-                self.stop()
                 raise RuntimeError(self.error)
-            if self._first_block.wait(self.FIRST_BLOCK_TIMEOUT):
-                self._threads.append(t)
-                print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon liefert Ton (Versuch {attempt})", flush=True)
+            if ok:
+                print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon „{self.active_mic}“ läuft (Versuch {attempt}, "
+                      f"{time.monotonic() - self._t0:.1f} s nach dem Klick)", flush=True)
                 return True
-            # hängender Versuch: aufwecken, damit er das Mikrofon wieder freigibt (er schreibt nichts mehr)
-            print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon liefert keinen Ton (Versuch {attempt}) – starte neu",
-                  flush=True)
-            self._gen += 1
-            self._wake(self._mic_recs.pop(gen, None))
+            if self._awaiting and mac_mic_permission() != "offen":
+                return False    # Dialog beantwortet: _start() entscheidet, wie es weitergeht
+            print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon liefert keine Daten (Versuch {attempt}, "
+                  f"{timeout:.0f} s gewartet)", flush=True)
         return False
 
+    # ------------------------------------------------------------------ Ende
     def stop(self) -> Path:
         self._stop.set()
+        healthy = self._first_block.is_set() and not self.mic_lost and \
+            time.monotonic() - self._last_block < 1.0
         for g, r in list(self._mic_recs.items()):
-            if g != self._gen or not self._first_block.is_set():  # die laufende Aufnahme nicht
+            if g != self._gen or not healthy:   # die laufende Aufnahme endet von selbst
                 self._wake(r)
         self._stop_mac_system()
+        if self._mic_thread is not None:
+            self._mic_thread.join(timeout=5 if healthy else 1)
         for t in self._threads:
             t.join(timeout=5)
+        with self._lock:
+            self._gen += 1      # ein noch hängender Versuch schreibt ab jetzt nichts mehr
+            self._finish_file()
         return self.out_path
+
+    def _finish_file(self) -> None:
+        """Rest verarbeiten (auf volle 10 ms aufgefüllt) und alle Dateien schließen."""
+        if self._wav is None:
+            return
+        try:
+            if self._pending.size:
+                pad = (-self._pending.size) % FRAME
+                rest, self._pending = self._pending, np.zeros(0, dtype=np.float32)
+                self._process(np.concatenate([rest, np.zeros(pad, np.float32)]))
+        except _WriteError:
+            traceback.print_exc()
+        for w in (self._wav, *self._debug.values()):
+            try:
+                w.close()
+            except OSError:
+                traceback.print_exc()
+        self._wav, self._debug = None, {}
 
     @staticmethod
     def _wake(rec) -> None:
@@ -471,77 +606,151 @@ class Recorder:
                     self._proc.kill()
 
     # ------------------------------------------------------------------ Mikrofon (Taktgeber)
-    def _mic_loop(self, gen: int = 1) -> None:
+    def _mic_loop(self, gen: int) -> None:
         _com_init()
-        wav = None
-        if not self._gen:
-            self._gen = gen
         try:
             import soundcard as sc
 
             mic = open_microphone(sc, self.mic_id, self.mic_name)
-            apm = None
-            pending = np.zeros(0, dtype=np.float32)
             # macOS: „blocksize“ ist dort der interne Puffer der Audio-Unit (höchstens 512 Frames)
             # und nicht die Größe der gelesenen Blöcke – deshalb dort den Standard verwenden.
             blocksize = None if sys.platform == "darwin" else BLOCK
             with mic.recorder(samplerate=RATE, channels=1, blocksize=blocksize) as rec:
                 self._mic_recs[gen] = rec
-                if gen != self._gen:  # schon aufgegeben, bevor das Gerät offen war
-                    return
-                self._started.set()
-                while not self._stop.is_set():
+                while gen == self._gen and not self._stop.is_set():
                     m = _to_mono(rec.record(numframes=BLOCK))
-                    if gen != self._gen:
-                        return  # ein neuerer Startversuch hat übernommen
-                    if wav is None:
-                        # Datei erst öffnen, wenn wirklich Ton kommt: ein hängender
-                        # Versuch kann so die Datei eines späteren nicht beschädigen.
-                        wav = wave.open(str(self.out_path), "wb")
-                        wav.setnchannels(1)
-                        wav.setsampwidth(2)
-                        wav.setframerate(RATE)
-                        apm = self._make_echo_canceller() if (self.echo_cancel and self.capture_system) else None
-                        self._apm = apm
-                        self._detector = EchoDetector()
-                        self._was_using = False
-                        self._open_debug()
-                        self._first_block.set()
-                    self._sys.enabled = True  # ab dem ersten Mikrofon-Block synchron mitschreiben
-                    self.mic_level = _level(m)
-                    self.mic_peak = max(self.mic_peak, self.mic_level)
-                    pending = np.concatenate([pending, m])
-                    while pending.size >= MIC_DELAY + BLOCK:
-                        block, pending = pending[:BLOCK], pending[BLOCK:]
-                        self._process(block, wav, apm)
-                # Rest nach dem Stopp noch verarbeiten (auf volle 10 ms auffüllen)
-                if pending.size:
-                    pad = (-pending.size) % FRAME
-                    self._process(np.concatenate([pending, np.zeros(pad, np.float32)]), wav, apm)
+                    with self._lock:
+                        if gen != self._gen:
+                            return  # ein neuerer Startversuch hat übernommen
+                        self._on_mic_block(m, mic.name)
+        except _WriteError as e:
+            self._write_failed(e)
         except Exception as e:  # noqa: BLE001
             traceback.print_exc()
+            with self._lock:
+                if gen != self._gen:
+                    return
+                if self._wav is not None:    # mitten in der Aufnahme: die Wache verbindet neu
+                    self._mic_failed = True
+                    return
             detail = str(e).strip() or "kein Audiosystem oder Mikrofon gefunden"
-            if gen == self._gen:
-                self.error = f"Das Mikrofon konnte nicht gestartet werden ({detail})."
-            self._started.set()
+            self.error = f"Das Mikrofon konnte nicht gestartet werden ({detail})."
         finally:
             self._mic_recs.pop(gen, None)
-            if wav:
-                wav.close()
-            if gen == self._gen:  # ein spät aufwachender, alter Versuch schließt fremde Dateien nicht
-                for w in self._debug.values():
-                    w.close()
 
-    def _process(self, m: np.ndarray, wav, apm) -> None:
+    def _on_mic_block(self, m: np.ndarray, name: str) -> None:
+        if self._wav is None:
+            # Datei erst öffnen, wenn wirklich Daten kommen
+            self._open_file()
+        if not self._first_block.is_set():
+            self.active_mic = name
+            self._first_block.set()
+        self._sys.enabled = True  # ab dem ersten Mikrofon-Block synchron mitschreiben
+        self._last_block = time.monotonic()
+        self.mic_level = _level(m)
+        self.mic_peak = max(self.mic_peak, self.mic_level)
+        if not self.mic_sound and np.any(m):
+            self.mic_sound = True
+            print(f"{_dt.datetime.now():%H:%M:%S} Erster Ton vom Mikrofon nach {self.seconds:.1f} s Aufnahme",
+                  flush=True)
+        self._feed(m)
+
+    def _feed(self, m: np.ndarray) -> None:
+        self._pending = np.concatenate([self._pending, m])
+        while self._pending.size >= MIC_DELAY + BLOCK:
+            block, self._pending = self._pending[:BLOCK], self._pending[BLOCK:]
+            self._process(block)
+
+    def _open_file(self) -> None:
+        try:
+            wav = wave.open(str(self.out_path), "wb")
+        except OSError as e:
+            raise _WriteError(str(e)) from e
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(RATE)
+        self._wav = wav
+        self._apm = self._make_echo_canceller() if (self.echo_cancel and self.capture_system) else None
+        self._detector = EchoDetector()
+        self._was_using = False
+        self._open_debug()
+
+    def _write_failed(self, e: Exception) -> None:
+        traceback.print_exc()
+        self.error = (f"Die Aufnahme kann nicht weiter gespeichert werden ({e}). Ist die Festplatte voll? "
+                      "Der bisherige Teil bleibt erhalten.")
+
+    # ------------------------------------------------------------------ Ausfall während der Aufnahme
+    def _watch(self) -> None:
+        """Bemerkt, wenn das Mikrofon mitten in der Aufnahme ausfällt (z. B. Headset abgezogen)."""
+        try:
+            next_check = 0.0
+            while not self._stop.wait(0.1) and not self.error:
+                if self._awaiting and time.monotonic() >= next_check:
+                    next_check = time.monotonic() + 0.5
+                    if self.mic_sound:
+                        self._awaiting = False
+                    elif mac_mic_permission() == "erlaubt":
+                        # Bis zur Freigabe kam nur Stille: neu öffnen, damit der Ton sicher ankommt
+                        self._awaiting = False
+                        self._open_mic_thread()
+                        self._last_block = time.monotonic()
+                with self._lock:
+                    lost = self._mic_failed or time.monotonic() - self._last_block > self.STALL_AFTER
+                if lost:
+                    self._reconnect()
+        except _WriteError as e:
+            self._write_failed(e)
+
+    def _reconnect(self) -> None:
+        """Verbindet das Mikrofon neu. Bis dahin läuft die Aufnahme mit Stille statt Mikrofon weiter,
+        damit der Computer-Ton (die anderen Teilnehmenden) und die Zeitstempel erhalten bleiben."""
+        since, began, before = self._last_block, self.seconds, self.active_mic
+        self.mic_level = 0.0
+        self.mic_lost = True
+        self.mic_warning = (f"Das Mikrofon liefert seit {_clock(began)} keinen Ton mehr. Ist es noch angeschlossen? "
+                            "Myna versucht, es neu zu verbinden."
+                            + (" Der Computer-Ton wird weiter aufgenommen." if self.capture_system else ""))
+        print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon „{before}“ ausgefallen bei {_clock(began)} – verbinde neu",
+              flush=True)
+        filled, attempt, next_try = 0, 0, 0.0
+        while not self._stop.is_set() and not self.error:
+            now = time.monotonic()
+            if now >= next_try:
+                self._open_mic_thread()
+                next_try = now + self.TIMEOUTS[min(attempt, len(self.TIMEOUTS) - 1)]
+                attempt += 1
+            with self._lock:
+                if self._first_block.is_set():
+                    break
+                # der jeweils letzte Block kommt vom neu verbundenen Mikrofon selbst
+                due = int((now - since) * RATE) - BLOCK - filled
+                if due > self.MAX_GAP * RATE:   # Rechner war im Ruhezustand
+                    since = now
+                    filled = due = 0
+                for _ in range(due // BLOCK):
+                    self._feed(np.zeros(BLOCK, dtype=np.float32))
+                    filled += BLOCK
+            self._stop.wait(0.05)
+        else:
+            return
+        self.mic_lost = False
+        self.mic_warning = f"Das Mikrofon war von {_clock(began)} bis {_clock(self.seconds)} unterbrochen."
+        if self.active_mic != before:
+            self.mic_warning += f" Seitdem wird mit „{self.active_mic}“ aufgenommen."
+        print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon „{self.active_mic}“ läuft wieder (Versuch {attempt})", flush=True)
+
+    # ------------------------------------------------------------------ Mischen
+    def _process(self, m: np.ndarray) -> None:
         """Mischt einen Mikrofon-Block mit dem zeitgleichen Computer-Audio (mit Echo-Unterdrückung)."""
         s = self._sys.pull(m.size)
         self.sys_level = _level(s) if self.system_active else 0.0
         raw = m
-        if apm is not None and self._apm is not None and self.system_active:
+        if self._apm is not None and self.system_active:
             try:
                 # Die Echo-Unterdrückung läuft immer mit (damit sie eingeschwungen ist), ihr
                 # Ergebnis wird aber nur verwendet, wenn tatsächlich ein Echo erkannt wurde.
-                cleaned = _cancel_echo(apm, m, s)
+                cleaned = _cancel_echo(self._apm, m, s)
                 use = self._detector.feed(raw, s)
                 if use != self._was_using:   # weich überblenden (100 ms), kein Knacken
                     fade = np.linspace(0.0, 1.0, m.size, dtype=np.float32)
@@ -557,7 +766,10 @@ class Recorder:
                 self._apm = None
                 self.echo_active = False
         mix = np.clip(m + s, -1.0, 1.0)
-        wav.writeframes(_pcm16(mix))
+        try:
+            self._wav.writeframes(_pcm16(mix))
+        except OSError as e:
+            raise _WriteError(str(e)) from e
         self.frames += m.size
         if self._debug:
             self._debug["mic_roh"].writeframes(_pcm16(raw))
@@ -634,7 +846,11 @@ class Recorder:
             rest = chunk[usable:]
             self.system_active = True
             self._sys.push(np.frombuffer(chunk[:usable], dtype="<f4").astype(np.float32))
+        lost = self.system_active and self.capture_system and not self._stop.is_set()
         self.system_active = False
+        if lost and not self.system_warning:
+            self.system_warning = ("Der Computer-Ton wird nicht mehr aufgenommen. Bitte die Aufnahme beenden und "
+                                   "neu starten, wenn er gebraucht wird. Das Mikrofon läuft weiter.")
 
     def _mac_stderr(self) -> None:
         for raw in self._proc.stderr:
@@ -740,10 +956,10 @@ def _cancel_echo(apm, mic: np.ndarray, ref: np.ndarray) -> np.ndarray:
 
 def compress(wav_path: Path) -> Path:
     """Wandelt die WAV-Aufnahme in eine kleinere M4A-Datei (AAC) um. Bei Fehler bleibt die WAV."""
-    import av
-
     out = wav_path.with_suffix(".m4a")
     try:
+        import av
+
         with av.open(str(wav_path)) as src, av.open(str(out), "w") as dst:
             ostream = dst.add_stream("aac", rate=RATE)
             ostream.bit_rate = 64000

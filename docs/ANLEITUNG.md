@@ -126,8 +126,8 @@ Nach der Transkription erkennt Myna, wer wann spricht, und zeigt für jede Perso
 > Sie erkennt automatisch, wenn Lautsprecher-Echo im Mikrofon landet, und rechnet es heraus,
 > so wie Zoom oder Teams es tun. Mit Kopfhörern bleibt dein Mikrofon unverändert.
 
-**Mac:** Beim ersten Start einer Aufnahme fragt macOS nach zwei Berechtigungen:
-**Mikrofon** und **Systemaudio**. Die zweite wird für den Computer-Ton benötigt. Ab macOS 14.2
+**Mac:** macOS fragt nach zwei Berechtigungen: **Mikrofon** (gleich nach dem ersten Start von
+Myna) und **Systemaudio** (bei der ersten Aufnahme, wird für den Computer-Ton benötigt). Ab macOS 14.2
 reicht dafür „Nur Aufnahme von Systemaudio“, es wird *kein* Bild aufgenommen. Erlaube beides.
 Falls du es versehentlich abgelehnt hast: **Systemeinstellungen → Datenschutz & Sicherheit →
 Mikrofon** bzw. **→ Bildschirm- & Systemaudioaufnahme** (Abschnitt „Nur Aufnahme von
@@ -140,6 +140,10 @@ Der Computer-Ton kann auf dem Mac ab macOS 13 (Ventura) aufgenommen werden.
 
 **Linux:** Der Computer-Ton wird über PulseAudio bzw. PipeWire aufgenommen (bei aktuellen
 Systemen vorhanden).
+
+**Fällt das Mikrofon während der Aufnahme aus** (z. B. Headset abgezogen oder Akku leer), zeigt
+Myna einen Hinweis und verbindet es selbst neu, notfalls mit dem Standard-Mikrofon. Die Aufnahme läuft
+so lange weiter: Der Computer-Ton bleibt erhalten, statt des Mikrofons ist Stille zu hören.
 
 ### Eigene Anweisung (freier Prompt)
 
@@ -219,14 +223,18 @@ sie also auch mit anderen teilen oder sichern.
 
 **Das Mikrofon liefert keinen Ton (Mac), z. B. nach einem Update von Myna.**
 macOS merkt sich die Freigabe für genau eine Programmversion. Nach einem Update gilt der
-eingeschaltete Schalter manchmal nicht mehr, ohne dass macOS erneut fragt. So setzt du die
-Freigabe zurück:
+eingeschaltete Schalter manchmal nicht mehr, ohne dass macOS erneut fragt. Auf der Seite
+**Aufnehmen** erscheint dann ein gelber Hinweis. So setzt du die Freigabe zurück:
+1. Im Hinweis auf **Freigabe zurücksetzen** klicken.
+2. Im Fenster von macOS **Erlauben** wählen. Erscheint kein Fenster, Myna beenden und neu starten.
+
+Erscheint kein Hinweis oder klappt es so nicht, geht es auch von Hand:
 1. Myna beenden.
 2. Das Programm **Terminal** öffnen (Programme → Dienstprogramme) und eingeben:
    `tccutil reset Microphone de.robinweniger.myna` – dann die Eingabetaste drücken.
    Fehlt auch der Computer-Ton, zusätzlich: `tccutil reset AudioCapture de.robinweniger.myna`
    und `tccutil reset ScreenCapture de.robinweniger.myna`.
-3. Myna starten, eine Aufnahme beginnen und den Zugriff erlauben.
+3. Myna starten und den Zugriff erlauben.
 
 Hilft das nicht, den Mac neu starten. Myna nimmt notfalls nur das Mikrofon auf, wenn der
 Computer-Ton das Mikrofon blockiert, und zeigt dann einen Hinweis an.

@@ -2,30 +2,48 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
+import time
+import traceback
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt, QThread, QTimer, Signal
+from PySide6.QtCore import QSize, Qt, QThread, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QApplication, QCheckBox, QComboBox, QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar,
                                QPushButton, QVBoxLayout, QWidget)
 
 from .. import recorder
 from . import icons, theme
-from .widgets import card, icon_button, label
+from .widgets import button, card, icon_button, label
 
 if TYPE_CHECKING:
     from .main_window import MainWindow
 
 
-class _CompressWorker(QThread):
-    done = Signal(str)
+MAC_MIC_SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone"
+PERMISSION_HINT_AFTER = 3.0   # Sekunden ohne Antwort, bis der Hinweis zur Freigabe erscheint
+CANCEL_AFTER_MS = 1000        # „Start abbrechen“ erst zeigen, wenn der Start ungewöhnlich lange dauert
 
-    def __init__(self, wav: Path, parent=None):
+
+class _SaveWorker(QThread):
+    """Beendet die Aufnahme und komprimiert sie – im Hintergrund, damit nichts einfriert."""
+    done = Signal(str)          # Pfad der Aufnahme, leer = zu kurz (nichts gespeichert)
+
+    def __init__(self, rec: recorder.Recorder, parent=None):
         super().__init__(parent)
-        self.wav = wav
+        self.rec = rec
 
     def run(self) -> None:
-        self.done.emit(str(recorder.compress(self.wav)))
+        path = self.rec.out_path
+        try:
+            path = self.rec.stop()
+            if self.rec.seconds < 1:
+                path.unlink(missing_ok=True)
+                path = None
+            else:
+                path = recorder.compress(path)
+        except Exception:  # noqa: BLE001 – die WAV-Datei bleibt dann erhalten
+            traceback.print_exc()
+        self.done.emit(str(path) if path else "")
 
 
 class _StartWorker(QThread):
@@ -35,10 +53,14 @@ class _StartWorker(QThread):
         super().__init__(parent)
         self.rec = rec
         self.error: str | None = None
+        self.started_ok = False     # Aufnahme läuft und muss wieder beendet werden
 
     def run(self) -> None:
         try:
             self.rec.start()
+            self.started_ok = True
+        except recorder.StartCancelled:
+            pass    # der Benutzer hat abgebrochen (rec.cancelled)
         except Exception as e:  # noqa: BLE001
             self.error = str(e) or type(e).__name__
 
@@ -62,9 +84,8 @@ class RecordView(QWidget):
         self.ctrl = ctrl
         self.settings = ctrl.settings
         self.rec: recorder.Recorder | None = None
-        self._compress: _CompressWorker | None = None
+        self._saving: _SaveWorker | None = None
         self._starting: _StartWorker | None = None
-        self._closing = False
         self.setObjectName("Content")
         self.setAttribute(Qt.WA_StyledBackground, True)
 
@@ -122,6 +143,30 @@ class RecordView(QWidget):
         self.state_lbl.setAlignment(Qt.AlignCenter)
         bl.addWidget(self.state_lbl)
 
+        self.cancel_btn = button("Start abbrechen", slot=self.cancel_start)
+        self.cancel_btn.hide()
+        bl.addWidget(self.cancel_btn, 0, Qt.AlignHCenter)
+
+        # Mac: Freigabe für das Mikrofon fehlt oder macOS antwortet nicht
+        self.perm = QFrame()
+        self.perm.setObjectName("Perm")
+        self.perm.setStyleSheet("#Perm { background:#fef3c7; border-radius:8px; }")
+        pl = QVBoxLayout(self.perm)
+        pl.setContentsMargins(10, 8, 10, 10)
+        pl.setSpacing(8)
+        self.perm_lbl = label("", wrap=True)
+        self.perm_lbl.setStyleSheet("color:#92400e;")
+        pl.addWidget(self.perm_lbl)
+        pr = QHBoxLayout()
+        pr.addWidget(button("Mikrofon-Einstellungen öffnen",
+                            slot=lambda: QDesktopServices.openUrl(QUrl(MAC_MIC_SETTINGS))))
+        pr.addWidget(button("Freigabe zurücksetzen", slot=self.reset_permission,
+                            tip="macOS vergisst die gespeicherte Freigabe für Myna und fragt neu"))
+        pr.addStretch(1)
+        pl.addLayout(pr)
+        self.perm.hide()
+        bl.addWidget(self.perm)
+
         self.meters = QFrame()
         ml = QVBoxLayout(self.meters)
         ml.setContentsMargins(0, 0, 0, 0)
@@ -158,6 +203,12 @@ class RecordView(QWidget):
                      "aufnehmen.", "Small", wrap=True)
         bl.addWidget(note)
 
+        self._perm_timer = QTimer(self, interval=1000)
+        self._perm_timer.timeout.connect(self.check_permission)
+        self._perm_keep = 0.0       # bis dahin bleibt die Rückmeldung zum Zurücksetzen stehen
+        self._cancel_timer = QTimer(self, interval=CANCEL_AFTER_MS, singleShot=True)
+        self._cancel_timer.timeout.connect(self.cancel_btn.show)
+        self._lost_seen = False
         self.timer = QTimer(self, interval=100)
         self.timer.timeout.connect(self._tick)
         self._style_button()
@@ -172,7 +223,7 @@ class RecordView(QWidget):
     @property
     def active(self) -> bool:
         """Aufnahme läuft oder wird gerade gespeichert (dann darf nichts anderes starten)."""
-        return self.rec is not None or self._compress is not None or self._starting is not None
+        return self.rec is not None or self._saving is not None or self._starting is not None
 
     def sync(self) -> None:
         """Häkchen an die Einstellungen anpassen (können auch unter „Einstellungen“ geändert werden)."""
@@ -213,10 +264,45 @@ class RecordView(QWidget):
 
     def set_locked(self, busy: bool) -> None:
         """Während einer Verarbeitung kann keine neue Aufnahme starten."""
-        if not self.recording and not self._compress and not self._starting:
+        if not self.active:
             self.btn.setEnabled(not busy and self.mic_box.currentData() is not None)
             self.state_lbl.setText("Bitte warten, bis die Verarbeitung fertig ist." if busy else "Bereit zum Aufnehmen")
 
+    # ------------------------------------------------------- Freigabe (Mac)
+    def prepare_permission(self) -> None:
+        """Mikrofon-Freigabe schon vor der ersten Aufnahme anfragen, damit der Klick sofort aufnimmt."""
+        recorder.mac_request_mic_access()
+        self.check_permission()
+
+    def check_permission(self) -> None:
+        """Hinweis zeigen, wenn die Freigabe fehlt; verschwindet, sobald sie erteilt ist."""
+        state = recorder.mac_mic_permission()
+        text = ""
+        if state == "verweigert":
+            text = ("Myna darf das Mikrofon nicht benutzen. Bitte in den Mikrofon-Einstellungen „Myna“ einschalten und "
+                    "Myna neu starten. Ist der Schalter schon an, hilft „Freigabe zurücksetzen“.")
+        elif state == "offen" and recorder.mac_mic_request_age() > PERMISSION_HINT_AFTER:
+            text = ("macOS hat das Mikrofon noch nicht für Myna freigegeben. Bitte im Fenster von macOS „Erlauben“ "
+                    "wählen (es kann hinter anderen Fenstern liegen). Erscheint keines, hilft „Freigabe zurücksetzen“.")
+        if state not in ("offen", "verweigert") or time.monotonic() >= self._perm_keep:
+            self.perm_lbl.setText(text)
+            self.perm.setVisible(bool(text))
+        if state in ("offen", "verweigert"):
+            self._perm_timer.start()
+        else:
+            self._perm_timer.stop()
+
+    def reset_permission(self) -> None:
+        if recorder.mac_reset_mic_access():
+            self.perm_lbl.setText("Zurückgesetzt. macOS fragt jetzt neu, bitte „Erlauben“ wählen. Erscheint kein "
+                                  "Fenster, Myna beenden und neu starten.")
+        else:
+            self.perm_lbl.setText("Das Zurücksetzen hat nicht geklappt. Die Anleitung beschreibt den Weg über das "
+                                  "Terminal („Häufige Fragen“).")
+        self._perm_keep = time.monotonic() + 10
+        self._perm_timer.start()
+
+    # --------------------------------------------------------------- Ablauf
     def toggle(self) -> None:
         if self._starting:
             return
@@ -234,27 +320,38 @@ class RecordView(QWidget):
         self.mic_box.setEnabled(False)
         self.state_lbl.setText("Bitte den Zugriff auf das Mikrofon erlauben …"
                                if recorder.mac_mic_permission() == "offen" else "Aufnahme wird gestartet …")
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        self._starting = _StartWorker(rec, self)
-        self._starting.finished.connect(self._started_or_failed)  # läuft im Haupt-Thread
-        self._starting.start()
+        worker = self._starting = _StartWorker(rec, self)
+        worker.finished.connect(self._started_or_failed)  # läuft im Haupt-Thread
+        worker.start()
+        self._cancel_timer.start()
+
+    def cancel_start(self) -> None:
+        if self._starting:
+            self._cancel_timer.stop()
+            self.cancel_btn.hide()
+            self.state_lbl.setText("Start wird abgebrochen …")
+            self._starting.rec.cancel()
 
     def _started_or_failed(self) -> None:
         worker, self._starting = self._starting, None
         if worker is None:
             return
         rec, error = worker.rec, worker.error
-        QApplication.restoreOverrideCursor()
+        self._cancel_timer.stop()
+        self.cancel_btn.hide()
         self.btn.setEnabled(True)
-        if error or self._closing:
-            if self._closing:
-                rec.stop()
+        if error or rec.cancelled:
+            if worker.started_ok:   # Abbruch genau in dem Moment, in dem die Aufnahme begann
+                self._discard(rec)
             self.mic_box.setEnabled(True)
             self.state_lbl.setText("Bereit zum Aufnehmen")
-            if error and not self._closing:
+            if recorder.mac_mic_permission() in ("offen", "verweigert"):
+                self.check_permission()
+            if error and not rec.cancelled:
                 QMessageBox.critical(self, "Aufnahme", error)
             return
         self.rec = rec
+        self._lost_seen = False
         self.warn.hide()
         self.meters.setEnabled(True)
         self.mic_box.setEnabled(False)
@@ -264,27 +361,30 @@ class RecordView(QWidget):
         self.timer.start()
         self.started.emit()
 
+    @staticmethod
+    def _discard(rec: recorder.Recorder) -> None:
+        rec.stop().unlink(missing_ok=True)
+
     def stop(self) -> None:
         if not self.rec:
             return
         self.timer.stop()
         self.btn.setEnabled(False)
+        self.state_lbl.setStyleSheet("")
         self.state_lbl.setText("Aufnahme wird gespeichert …")
         rec, self.rec = self.rec, None
-        wav = rec.stop()
+        if rec.mic_lost:
+            self.warn.setText("Das Mikrofon war bis zum Ende der Aufnahme ausgefallen.")
         self.tick.emit("")
-        if rec.seconds < 1:
-            wav.unlink(missing_ok=True)
-            self._reset()
-            return
-        self._compress = _CompressWorker(wav, self)
-        self._compress.done.connect(self._on_saved)
-        self._compress.start()
+        self._saving = _SaveWorker(rec, self)
+        self._saving.done.connect(self._on_saved)
+        self._saving.start()
 
     def _on_saved(self, path: str) -> None:
-        self._compress = None
+        self._saving = None
         self._reset()
-        self.finished.emit(path)
+        if path:
+            self.finished.emit(path)
 
     def _reset(self) -> None:
         self.mic_meter.setValue(0)
@@ -314,17 +414,25 @@ class RecordView(QWidget):
             text = "Echo-Unterdrückung aktiv – Lautsprecher-Echo erkannt" if active else \
                 "Echo-Unterdrückung bereit – kein Echo erkannt"
             self.echo_lbl.setText(f"<span style='color:{color}; background:{bg}; font-size:12px'>&nbsp;{text}&nbsp;</span>")
-        warning = r.system_warning
-        if not warning and r.seconds > 8 and r.mic_peak < 0.05:
-            warning = ("Das Mikrofon liefert keinen Ton. Ist es stummgeschaltet oder das falsche Mikrofon gewählt? "
+        if r.mic_lost != self._lost_seen:
+            self._lost_seen = r.mic_lost
+            self.state_lbl.setText("Mikrofon ausgefallen" if r.mic_lost else "Aufnahme läuft")
+            self.state_lbl.setStyleSheet(f"color:{theme.REC_RED}; font-weight:600;" if r.mic_lost else "")
+            if r.mic_lost:
+                QApplication.alert(self.window())   # Fenster ist im Meeting meist verdeckt: Symbol blinkt
+        silent = (r.seconds > 3 and not r.mic_sound) or (r.seconds > 8 and r.mic_peak < 0.05)
+        silence = ""
+        if silent and not r.mic_warning:
+            silence = ("Das Mikrofon liefert keinen Ton. Ist es stummgeschaltet oder das falsche Mikrofon gewählt? "
                        + ("Auf dem Mac: Systemeinstellungen → Datenschutz & Sicherheit → Mikrofon → „Myna“ erlauben."
                           if sys.platform == "darwin" else
                           "Unter Windows: Einstellungen → Datenschutz → Mikrofon → Desktop-Apps den Zugriff erlauben."
                           if sys.platform == "win32" else ""))
+        warning = "\n".join(w for w in (r.mic_warning, r.system_warning, silence) if w)
         if warning and (self.warn.isHidden() or self.warn.text() != warning):
             self.warn.setText(warning)
             self.warn.show()
-        elif not warning and r.seconds > 8 and not self.warn.isHidden():
+        elif not warning and not self.warn.isHidden():
             self.warn.hide()
         if r.error:
             self.stop()
@@ -332,15 +440,15 @@ class RecordView(QWidget):
 
     def shutdown(self) -> None:
         """Beim Beenden des Programms: laufende Aufnahme sauber speichern."""
-        self._closing = True
         if self._starting:
-            starting, self._starting = self._starting, None
-            starting.wait(60000)
-            starting.rec.stop()
-            QApplication.restoreOverrideCursor()
+            worker, self._starting = self._starting, None
+            worker.rec.cancel()
+            worker.wait(15000)
+            if worker.started_ok:
+                self._discard(worker.rec)
         if self.rec:
             rec, self.rec = self.rec, None
             self.timer.stop()
             rec.stop()
-        if self._compress:
-            self._compress.wait(60000)
+        if self._saving:
+            self._saving.wait(60000)

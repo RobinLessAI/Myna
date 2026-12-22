@@ -9,6 +9,7 @@ from PySide6.QtGui import QGuiApplication, QTextDocument
 from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QLineEdit, QStackedWidget, QTextBrowser,
                                QVBoxLayout, QWidget)
 
+from .. import exporter
 from . import icons, theme
 from .widgets import FlowLayout, button, esc, label
 
@@ -21,7 +22,7 @@ EXAMPLES = ["Welche Aufgaben wurden verteilt?", "Was wurde entschieden?",
 
 def md_to_html(md: str) -> str:
     doc = QTextDocument()
-    doc.setMarkdown(md)
+    doc.setMarkdown(exporter.qt_markdown(md))
     html = doc.toHtml()
     m = re.search(r"<body[^>]*>(.*)</body>", html, re.S)
     return m.group(1) if m else esc(md)
@@ -34,6 +35,7 @@ class ChatView(QWidget):
         super().__init__()
         self.ctrl = ctrl
         self.history: list[tuple[str, str]] = []
+        self.failed: set[int] = set()     # abgebrochene/fehlgeschlagene Fragen (Stelle im Verlauf)
         self.pending_q: str | None = None
         self.pending_a = ""
         self._timer = QTimer(self, singleShot=True, interval=150)
@@ -123,6 +125,9 @@ class ChatView(QWidget):
         self.send_btn = button("", "Primary", "send", slot=lambda: self._send(self.input.text()), tip="Senden")
         self.send_btn.setFixedSize(38, 38)
         bl.addWidget(self.send_btn)
+        self.stop_btn = button("Abbrechen", slot=ctrl.cancel)
+        self.stop_btn.hide()
+        bl.addWidget(self.stop_btn)
         cl.addWidget(bar)
         self.stack.addWidget(conv)
         self.refresh()
@@ -135,6 +140,12 @@ class ChatView(QWidget):
         self.sub.setText(f"Fragen an „{name}“ – die Antworten kommen vom lokalen Sprachmodell, ohne Internet"
                          if has else "Fragen an ein Transkript stellen")
         locked = self.ctrl.busy or self.ctrl.recording
+        asking = self.ctrl.busy and self.ctrl.worker_kind == "ask"
+        cancelling = asking and self.ctrl.worker.cancel_event.is_set()
+        self.stop_btn.setVisible(asking)
+        self.stop_btn.setEnabled(not cancelling)
+        self.stop_btn.setText("Wird abgebrochen …" if cancelling else "Abbrechen")
+        self.send_btn.setVisible(not asking)
         self.send_btn.setEnabled(not locked)
         self.input.setEnabled(not locked)
         for b in self.example_btns:
@@ -150,7 +161,8 @@ class ChatView(QWidget):
         self.input.clear()
         self.pending_q, self.pending_a = q, ""
         self._render()
-        self.ask.emit(q, list(self.history))
+        # „Abgebrochen“ und „Fehler“ sind keine Antworten: nicht als Verlauf an das Modell geben
+        self.ask.emit(q, [h for i, h in enumerate(self.history) if i not in self.failed])
 
     def on_token(self, tok: str) -> None:
         self.pending_a += tok
@@ -165,6 +177,7 @@ class ChatView(QWidget):
 
     def on_aborted(self, note: str = "Abgebrochen.") -> None:
         if self.pending_q is not None:
+            self.failed.add(len(self.history))
             self.history.append((self.pending_q, f"*{note}*"))
         self.pending_q, self.pending_a = None, ""
         self.refresh()
@@ -172,6 +185,7 @@ class ChatView(QWidget):
     def clear(self) -> None:
         if self.pending_q is None:
             self.history.clear()
+            self.failed.clear()
             self.refresh()
 
     def markdown(self) -> str:

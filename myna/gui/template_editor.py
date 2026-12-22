@@ -1,7 +1,9 @@
 """Einfacher Editor zum Anlegen und Bearbeiten von Vorlagen."""
 from __future__ import annotations
 
-from PySide6.QtCore import QUrl
+from pathlib import Path
+
+from PySide6.QtCore import QTimer, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit,
                                QListWidget, QListWidgetItem, QMessageBox, QPlainTextEdit,
@@ -93,21 +95,22 @@ class TemplateEditor(QDialog):
         self._reload(select_name)
 
     # ------------------------------------------------------------------
-    def _reload(self, select_name: str | None = None) -> None:
+    def _reload(self, select: str | Path | None = None) -> None:
+        """Liste neu laden und eine Vorlage auswählen (nach Name oder Datei)."""
         self.list.blockSignals(True)
         self.list.clear()
-        for t in templates.load_all():
+        idx = 0
+        for i, t in enumerate(templates.load_all()):
             item = QListWidgetItem(t.name)
             item.setData(256, t)
             self.list.addItem(item)
-        self.list.blockSignals(False)
-        idx = 0
-        for i in range(self.list.count()):
-            if self.list.item(i).text() == select_name:
+            if select is not None and select in (t.name, t.path):
                 idx = i
         if self.list.count():
             self.list.setCurrentRow(idx)
-            self._on_select(self.list.currentItem(), None)
+        self.list.blockSignals(False)
+        if self.list.count():
+            self._show(self.list.currentItem().data(256))
 
     def _mark_dirty(self, *_):
         self.dirty = True
@@ -121,13 +124,27 @@ class TemplateEditor(QDialog):
         if r == QMessageBox.Cancel:
             return False
         if r == QMessageBox.Save:
-            self._save()
+            self._store()
+        self.dirty = False
         return True
 
-    def _on_select(self, item, _prev) -> None:
+    def _on_select(self, item, prev) -> None:
         if item is None:
             return
         t: Template = item.data(256)
+        if self.dirty and self.current is not None:
+            if not self._maybe_save():      # Abbrechen: bei der bisherigen Vorlage bleiben
+                QTimer.singleShot(0, lambda: self._select_silently(prev))
+                return
+            QTimer.singleShot(0, lambda: self._reload(t.path))   # Liste zeigt gespeicherte Namen
+        self._show(t)
+
+    def _select_silently(self, item) -> None:
+        self.list.blockSignals(True)
+        self.list.setCurrentItem(item)
+        self.list.blockSignals(False)
+
+    def _show(self, t: Template) -> None:
         self.current = t
         self.name.setText(t.name)
         self.desc.setText(t.description)
@@ -137,15 +154,17 @@ class TemplateEditor(QDialog):
         self.dirty = False
 
     def _save(self) -> None:
-        if self.current is None:
-            return
+        if self.current is not None:
+            self._store()
+            self._reload(self.current.path)
+
+    def _store(self) -> None:
         name = self.name.text().strip() or "Neue Vorlage"
         self.current.name = name
         self.current.description = self.desc.text().strip()
         self.current.body = self.body.toPlainText()
         templates.save(self.current)
         self.dirty = False
-        self._reload(name)
 
     def _new(self, body: str = NEW_BODY, name: str = "Neue Vorlage") -> None:
         if not self._maybe_save():
@@ -158,7 +177,7 @@ class TemplateEditor(QDialog):
         t = Template(name=name, description="", body=body)
         templates.save(t)
         self.dirty = False
-        self._reload(name)
+        self._reload(t.path)
         self.name.setFocus()
         self.name.selectAll()
 
@@ -177,8 +196,7 @@ class TemplateEditor(QDialog):
         self.dirty = False
         self._reload()
 
-    def closeEvent(self, e) -> None:  # noqa: N802
+    def reject(self) -> None:
+        """Schließen, Esc und das Fenster-X: nichts Ungespeichertes stillschweigend verwerfen."""
         if self._maybe_save():
-            super().closeEvent(e)
-        else:
-            e.ignore()
+            super().reject()

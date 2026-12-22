@@ -95,6 +95,11 @@ STRIP = sys.platform.startswith("linux")
 # nach Apples Raster (Kachel mit Rand und Schatten), sonst wirkt das Symbol im Dock zu groß.
 icon = str(ROOT / "packaging" / ("icon_mac.png" if sys.platform == "darwin" else "icon.png"))
 
+# Mac: festes Zertifikat, falls hinterlegt (packaging/macos/signatur.sh). Sonst signiert PyInstaller
+# ad hoc, und macOS verlangt die Mikrofon-Freigabe nach jedem Update neu.
+SIGN_IDENTITY = os.environ.get("MAC_SIGN_IDENTITY") or None
+ENTITLEMENTS = str(ROOT / "packaging" / "macos" / "entitlements.plist") if SIGN_IDENTITY else None
+
 exe = EXE(
     pyz, a.scripts, [],
     exclude_binaries=True,
@@ -103,6 +108,8 @@ exe = EXE(
     icon=icon,
     strip=STRIP,
     upx=False,
+    codesign_identity=SIGN_IDENTITY,
+    entitlements_file=ENTITLEMENTS,
 )
 coll = COLLECT(exe, a.binaries, a.datas, name=APP_NAME, strip=STRIP, upx=False)
 

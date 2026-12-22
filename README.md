@@ -66,6 +66,31 @@ vermeiden, brauchst du:
 
 Beides lässt sich nachträglich in `.github/workflows/build.yml` ergänzen.
 
+### Mac: Mikrofon-Freigabe über Updates hinweg behalten
+
+macOS merkt sich die Mikrofon-Freigabe für die Signatur der App. Ohne Zertifikat hat jeder Build eine
+andere, und nach jedem Update müssen alle Mac-Nutzer die Freigabe neu erteilen. Mit immer demselben
+Zertifikat sollte sie erhalten bleiben. Dafür genügt ein selbst erstelltes, kostenloses Zertifikat (die
+Warnung beim ersten Start bleibt damit bestehen). Einmalig im Terminal auf einem Mac:
+
+```bash
+openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -subj "/CN=Myna Signatur" \
+  -addext "keyUsage=critical,digitalSignature" -addext "extendedKeyUsage=critical,codeSigning" \
+  -keyout myna-signatur.key -out myna-signatur.pem
+openssl pkcs12 -export -inkey myna-signatur.key -in myna-signatur.pem -out myna-signatur.p12
+base64 -i myna-signatur.p12 | pbcopy
+```
+
+Der zweite Befehl fragt nach einem neuen Passwort. Danach auf GitHub unter **Settings → Secrets and
+variables → Actions** zwei Secrets anlegen:
+
+- `MAC_SIGN_P12`: den Inhalt der Zwischenablage einfügen
+- `MAC_SIGN_PASSWORD`: das gewählte Passwort
+
+Die Datei `myna-signatur.p12` und das Passwort sicher aufbewahren (nicht ins Repository legen): Mit einem
+neuen Zertifikat müssten alle die Freigabe noch einmal erteilen. Ohne diese Secrets wird wie bisher ohne
+Zertifikat signiert.
+
 ---
 
 ## Entwicklung

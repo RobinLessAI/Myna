@@ -201,6 +201,48 @@ def test_export_docx(tmp_path):
     assert "wichtiger" in bold
 
 
+def _word_absaetze(md, tmp_path):
+    """[(sichtbare Nummer oder "", Text)] – zählt die Listen so, wie Word es tut."""
+    from docx import Document
+
+    from myna import exporter
+    doc = Document(str(exporter.export(md, tmp_path / "n.docx")))
+    stand, out = {}, []
+    for p in doc.paragraphs:
+        num = p._p.pPr.numPr if p._p.pPr is not None else None
+        if num is not None and p.style.name.startswith("List Number"):
+            stand[num.numId.val] = stand.get(num.numId.val, 0) + 1
+            out.append((f"{stand[num.numId.val]}.", p.text))
+        else:
+            out.append(("", p.text))
+    return out
+
+
+def test_word_export_datum_bleibt_datum(tmp_path):
+    md = "## Termine\n15. Februar: Abgabe\n3. März: Abnahme\n1. Mai: frei\n- 7. Juni: Fest\n16\\. Februar: Puffer"
+    texte = _word_absaetze(md, tmp_path)
+    assert texte == [("", "Termine"), ("", "15. Februar: Abgabe"), ("", "3. März: Abnahme"), ("", "1. Mai: frei"),
+                     ("", "7. Juni: Fest"), ("", "16. Februar: Puffer")]
+
+
+def test_word_export_listen_beginnen_neu(tmp_path):
+    md = ("## Aufgaben\n1. Anna: Budget\n2. Ben: Raum\n   - Beamer\n3. Clara: Einladung\n\n"
+          "## Entscheidungen\n1. Start im März\n\n2. Kein Umzug\n\nDanach:\n1. Neu\n   1. Unterpunkt\n2. Weiter\n\n"
+          "## Offen\n4. Vierter Punkt\n")
+    texte = _word_absaetze(md, tmp_path)
+    assert [t for t in texte if t[0]] == [
+        ("1.", "Anna: Budget"), ("2.", "Ben: Raum"), ("3.", "Clara: Einladung"),
+        ("1.", "Start im März"), ("2.", "Kein Umzug"),
+        ("1.", "Neu"), ("1.", "Unterpunkt"), ("2.", "Weiter")]
+    assert ("", "4. Vierter Punkt") in texte
+
+
+def test_qt_markdown_datum_am_zeilenanfang():
+    from myna import exporter
+    assert exporter.qt_markdown("15. Februar: Abgabe") == "15\\. Februar: Abgabe"
+    assert exporter.qt_markdown("1. Anna: Budget") == "1. Anna: Budget"
+
+
 def test_export_md_and_txt(tmp_path):
     from myna import exporter
 

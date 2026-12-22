@@ -20,6 +20,7 @@ class SetupDialog(QDialog):
         self.setMinimumWidth(560)
         self.worker: DownloadWorker | None = None
         self.selected_profile: str | None = None
+        self._closing = False     # Abbruch läuft: Fenster schließt, sobald der Download steht
 
         hw = hardware.detect()
         recommended = hardware.recommend_profile(hw)
@@ -72,7 +73,7 @@ class SetupDialog(QDialog):
         btns = QHBoxLayout()
         btns.addStretch(1)
         self.cancel_btn = QPushButton("Abbrechen")
-        self.cancel_btn.clicked.connect(self._cancel)
+        self.cancel_btn.clicked.connect(self.reject)
         self.ok_btn = QPushButton("Herunterladen und loslegen")
         self.ok_btn.setObjectName("Primary")
         self.ok_btn.setDefault(True)
@@ -103,11 +104,17 @@ class SetupDialog(QDialog):
         self.worker.start()
 
     def _on_progress(self, done, total, label) -> None:
+        if self._closing:
+            return
         self.bar.setValue(int(done / max(total, 1) * 1000))
         self.status.setText(f"Lade {label} … {_gb(done)} von {_gb(total)}")
 
     def _on_failed(self, msg: str) -> None:
-        self.worker = None
+        worker, self.worker = self.worker, None
+        if self._closing:
+            worker.wait(5000)     # Thread ganz enden lassen, bevor das Fenster verschwindet
+            super().reject()
+            return
         self.ok_btn.setEnabled(True)
         self.ok_btn.setText("Erneut versuchen")
         for b in self.group.buttons():
@@ -122,14 +129,16 @@ class SetupDialog(QDialog):
                                 "Ab jetzt funktioniert das Programm ohne Internet.")
         self.accept()
 
-    def _cancel(self) -> None:
-        if self.worker and self.worker.isRunning():
-            self.worker.cancel()
-            self.worker.wait(5000)
-        self.reject()
+    def reject(self) -> None:
+        """Abbrechen, Esc und das Schließen des Fensters: erst den Download anhalten.
 
-    def closeEvent(self, e) -> None:  # noqa: N802
-        if self.worker and self.worker.isRunning():
+        Sonst liefe er unsichtbar weiter, und ein zweiter Versuch schriebe in dieselbe Datei.
+        """
+        if self.worker is None:
+            super().reject()
+            return
+        if not self._closing:
+            self._closing = True
+            self.cancel_btn.setEnabled(False)
+            self.status.setText("Download wird angehalten …")
             self.worker.cancel()
-            self.worker.wait(5000)
-        super().closeEvent(e)

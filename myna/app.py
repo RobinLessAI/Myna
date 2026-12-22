@@ -125,7 +125,12 @@ def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     if args and os.path.isfile(args[0]):
         win.choose_file(args[0])  # Windows/Linux: Datei per „Öffnen mit“ übergeben
-    QTimer.singleShot(300, win.ensure_setup)
+
+    def after_start() -> None:
+        win.ensure_setup()
+        win.record.prepare_permission()   # Mac: Mikrofon-Freigabe jetzt klären, nicht erst beim Aufnehmen
+
+    QTimer.singleShot(300, after_start)
     code = app.exec()
     lock.unlock()
     sys.exit(code)

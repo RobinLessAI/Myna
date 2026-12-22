@@ -95,6 +95,22 @@ def run(out_file: str = "selbsttest.txt") -> bool:
             return f"soundcard, Mac-Hilfsprogramm: {helper.name}"
         return "soundcard"
 
+    def mic_permission():
+        """Mac: Die Freigabe lässt sich abfragen, und die Anfrage hält das Programm nicht auf."""
+        import sys
+        import time
+
+        from . import recorder
+        if sys.platform != "darwin":
+            return "nur auf dem Mac nötig"
+        state = recorder.mac_mic_permission()
+        assert state != "unbekannt", "AVFoundation antwortet nicht"
+        t0 = time.monotonic()
+        recorder.mac_request_mic_access()
+        took = time.monotonic() - t0
+        assert took < 3, f"Anfrage blockiert {took:.1f} s"
+        return f"{state}, Anfrage nach {took:.2f} s zurück"
+
     def m4a():
         from . import recorder
         p = tmp / "aufnahme.wav"
@@ -145,6 +161,7 @@ def run(out_file: str = "selbsttest.txt") -> bool:
         return "WebRTC AEC3 (livekit)"
 
     check("Audioaufnahme", audio_rec)
+    check("Mikrofon-Freigabe", mic_permission)
     check("Echo-Unterdrückung", aec)
     check("Aufnahme komprimieren (M4A)", m4a)
     check("Sprach-Erkennung (VAD/onnxruntime)", vad)

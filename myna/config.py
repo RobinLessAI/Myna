@@ -14,6 +14,7 @@ from platformdirs import user_data_dir, user_documents_dir
 APP_NAME = "Myna"
 APP_VERSION = "1.0.0"
 APP_AUTHOR = "Robin Weniger"  # wird für den Datenordner unter Windows verwendet
+BUNDLE_ID = "de.robinweniger.myna"  # macOS; muss zu packaging/myna.spec passen
 APP_TAGLINE = "Transkription und Zusammenfassung, komplett offline"
 
 # Herstellerangaben (Fenster „Information“)

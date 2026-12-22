@@ -83,7 +83,8 @@ def test_mac_aufnahme_ohne_zu_grossen_puffer(tmp_path, monkeypatch):
     monkeypatch.setattr(sys, "platform", "darwin")
     rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", capture_system=False, echo_cancel=False)
     mic.rec = rec
-    rec._mic_loop()
+    rec._gen = 1
+    rec._mic_loop(1)
     assert rec.error is None
     assert rec.frames > 0
 
@@ -129,7 +130,7 @@ def test_haengendes_mikrofon_wird_neu_gestartet(tmp_path, monkeypatch):
     mic = _FlakyMic(120, "MacBook Air-Mikrofon")
     monkeypatch.setitem(sys.modules, "soundcard", types.SimpleNamespace(
         all_microphones=lambda include_loopback=False: [mic], default_microphone=lambda: mic))
-    monkeypatch.setattr(recorder.Recorder, "FIRST_BLOCK_TIMEOUT", 0.5)
+    monkeypatch.setattr(recorder.Recorder, "TIMEOUTS", (0.5, 0.5, 0.5))
     rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", capture_system=False, echo_cancel=False)
     rec.start()
     assert mic.opened == 2
@@ -192,7 +193,7 @@ def test_mac_ohne_computer_ton_wenn_mikrofon_blockiert(tmp_path, monkeypatch):
         all_microphones=lambda include_loopback=False: [mic], default_microphone=lambda: mic))
     monkeypatch.setattr(sys, "platform", "darwin")
     monkeypatch.setattr(recorder, "mac_mic_permission", lambda: "erlaubt")
-    monkeypatch.setattr(recorder.Recorder, "FIRST_BLOCK_TIMEOUT", 0.3)
+    monkeypatch.setattr(recorder.Recorder, "TIMEOUTS", (0.3, 0.3, 0.3))
 
     def fake_start(self):
         self._proc = helper
@@ -278,7 +279,7 @@ def test_haengende_versuche_geben_das_mikrofon_frei(tmp_path, monkeypatch):
     mic = _SoundcardLikeMic(120, "MacBook Air-Mikrofon")
     monkeypatch.setitem(sys.modules, "soundcard", types.SimpleNamespace(
         all_microphones=lambda include_loopback=False: [mic], default_microphone=lambda: mic))
-    monkeypatch.setattr(recorder.Recorder, "FIRST_BLOCK_TIMEOUT", 0.3)
+    monkeypatch.setattr(recorder.Recorder, "TIMEOUTS", (0.3, 0.3, 0.3))
     rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", capture_system=False, echo_cancel=False)
     rec.start()
     assert mic.opened == 3

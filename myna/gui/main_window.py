@@ -166,6 +166,7 @@ class MainWindow(QMainWindow):
             self.chat.refresh()
         elif page == "record":
             self.record.sync()
+            self.record.prepare_permission()
         elif page == "work":
             self.work.refresh()
 
@@ -495,6 +496,7 @@ class MainWindow(QMainWindow):
             self.status_text = "Wird abgebrochen …"
             self.work.meta.setText(self.status_text)
             self.worker.cancel()
+            self.chat.refresh()
 
     def _on_status(self, text: str) -> None:
         self.status_text = text
@@ -513,7 +515,7 @@ class MainWindow(QMainWindow):
         if first:
             self.work.refresh()
         else:
-            self.work.render_transcript()
+            self.work.render_transcript_later()
 
     def _on_transcript(self, tr: Transcript) -> None:
         self.transcript = tr
@@ -644,12 +646,17 @@ class MainWindow(QMainWindow):
         w.token.connect(self.chat.on_token)
         w.answer_ready.connect(self.chat.on_answer)
         w.failed.connect(lambda m: (self.chat.on_aborted("Fehler"), self._on_failed(m)))
+        w.status.connect(self._on_ask_status)
         w.cancelled.connect(lambda: self.chat.on_aborted())
         w.finished.connect(self._on_finished)
         self.worker, self.worker_kind = w, "ask"
         self.status_text = "Beantwortet eine Frage …"
         w.start()
         self.refresh_all()
+
+    def _on_ask_status(self, text: str) -> None:
+        if self.worker and not self.worker.cancel_event.is_set():
+            self.status_text = text
 
     # ============================================================== Aufnahme
     def _on_recording_started(self) -> None:
@@ -785,7 +792,7 @@ class MainWindow(QMainWindow):
         if i in tr.auto_names:
             tr.auto_names.remove(i)   # von Hand geändert: kein KI-Hinweis mehr
         self._save_timer.start()
-        self.work.refresh()
+        self.work.refresh(typing=True)
 
     def set_panel(self, open_: bool) -> None:
         self.panel_open = open_
@@ -952,10 +959,12 @@ class MainWindow(QMainWindow):
     # ============================================================ Beenden
     def closeEvent(self, e) -> None:  # noqa: N802
         if self.recording:
-            if QMessageBox.question(self, config.APP_NAME,
-                                    "Es läuft noch eine Aufnahme. Aufnahme speichern und beenden?") != QMessageBox.Yes:
-                e.ignore()
-                return
+            # Startet die Aufnahme erst oder wird sie schon gespeichert, gibt es nichts zu entscheiden
+            if self.record.recording:
+                q = "Es läuft noch eine Aufnahme. Aufnahme speichern und beenden?"
+                if QMessageBox.question(self, config.APP_NAME, q) != QMessageBox.Yes:
+                    e.ignore()
+                    return
             self.record.shutdown()
         if self.worker:
             if QMessageBox.question(self, config.APP_NAME,

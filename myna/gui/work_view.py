@@ -1,6 +1,7 @@
 """Arbeitsbereich: Start, Transkript (mit Sprechern), Zusammenfassung, Download."""
 from __future__ import annotations
 
+import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -158,6 +159,9 @@ class WorkView(QWidget):
         self.ctrl = ctrl
         self._spk_version = -1
         self._speaker_widgets: list[dict] = []
+        self._render_ms = 0.0       # Dauer der letzten Anzeige des Transkripts
+        self._render_timer = QTimer(self, singleShot=True)
+        self._render_timer.timeout.connect(self.render_transcript)
 
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -562,7 +566,8 @@ class WorkView(QWidget):
         self.pages.addWidget(_scroll(inner))
 
     # ============================================================ Anzeige
-    def refresh(self) -> None:
+    def refresh(self, typing: bool = False) -> None:
+        """typing: gerade wird getippt, das Transkript darf kurz nachhinken."""
         c = self.ctrl
         busy = c.busy
         has_tr = c.transcript is not None or (c.phase == "tr" and c.live_lines)
@@ -619,7 +624,10 @@ class WorkView(QWidget):
         self.ts_check.setChecked(bool(c.settings.get("timestamps", True)))
         self.ts_check.blockSignals(False)
         self.tr_info.setText(c.transcript_info())
-        self.render_transcript()
+        if typing:
+            self.render_transcript_later()
+        else:
+            self.render_transcript()
 
         # Zusammenfassung
         self._sync_combo(self.tpl, c.settings.get("template"))
@@ -664,7 +672,22 @@ class WorkView(QWidget):
             edit.setPlainText(text)
             edit.blockSignals(False)
 
+    def render_transcript_later(self) -> None:
+        """Für viele Änderungen hintereinander (neue Sätze, Tippen eines Namens): gebündelt anzeigen.
+
+        Bei langen Transkripten dauert das Anzeigen über 100 ms. Die Pause wächst deshalb mit, sodass
+        die Oberfläche höchstens etwa ein Zehntel der Zeit damit beschäftigt ist.
+        """
+        if not self._render_timer.isActive():
+            self._render_timer.start(min(1500, max(60, int(self._render_ms * 10))))
+
     def render_transcript(self) -> None:
+        self._render_timer.stop()
+        t0 = time.perf_counter()
+        self._render_transcript()
+        self._render_ms = (time.perf_counter() - t0) * 1000
+
+    def _render_transcript(self) -> None:
         c = self.ctrl
         ts = bool(c.settings.get("timestamps", True))
         tr = c.transcript
