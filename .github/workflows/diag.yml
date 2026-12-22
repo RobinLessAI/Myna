@@ -3,7 +3,7 @@ on:
   push:
     branches: [claude/diagnose-mac-ton]
 concurrency:
-  group: diag
+  group: diag2
   cancel-in-progress: true
 permissions:
   contents: read
@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15, macos-26]
+        os: [macos-15, macos-26, macos-14, macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     steps:
@@ -40,10 +40,10 @@ jobs:
           w=wave.open("build/ton.wav","wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes(a.tobytes()); w.close()
           P
       - name: Stille am Computer
-        run: HELPERS='{"alt":"build/alt","v1 ohne Autostart":"build/v1","v2 nur Tap":"build/v2"}' N=5 WAIT=2 ORDERS="nur_mic helfer_dann_mic mic_dann_helfer" python diag/trial.py
+        run: HELPERS='{"alt":"build/alt","v1 ohne Autostart":"build/v1","v2 nur Tap":"build/v2"}' N=4 WAIT=2 ORDERS="nur_mic helfer_dann_mic mic_dann_helfer gleichzeitig" python diag/trial.py
       - name: Waehrend Ton laeuft
         if: always()
-        run: HELPERS='{"alt":"build/alt","v1 ohne Autostart":"build/v1","v2 nur Tap":"build/v2"}' N=5 WAIT=2 ORDERS="helfer_dann_mic mic_dann_helfer" TON=build/ton.wav python diag/trial.py
+        run: HELPERS='{"alt":"build/alt","v1 ohne Autostart":"build/v1","v2 nur Tap":"build/v2"}' N=3 WAIT=2 ORDERS="helfer_dann_mic mic_dann_helfer gleichzeitig" TON=build/ton.wav python diag/trial.py
       - name: Ganze Aufnahme, Computer still
         if: always()
         run: |
