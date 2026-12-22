@@ -2,6 +2,9 @@ name: Diagnose Mac-Ton
 on:
   push:
     branches: [claude/diagnose-mac-ton]
+concurrency:
+  group: diag
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -25,6 +28,19 @@ jobs:
           grep -n -i "tap" "$H" | head -80
           sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,client_type,auth_value from access where service like '%Micro%' or service like '%Audio%' or service like '%Screen%'" || true
           sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,client_type,auth_value from access where service like '%Micro%' or service like '%Audio%'" || true
-      - run: mkdir -p build && swiftc -O -o build/alt packaging/macos/systemaudio/main.swift
-      - name: Messen
-        run: HELPERS='{"alt":"build/alt"}' N=6 python diag/trial.py
+      - run: |
+          mkdir -p build
+          swiftc -O -o build/alt packaging/macos/systemaudio/main.swift &
+          swiftc -O -o build/v1 diag/v1/main.swift &
+          swiftc -O -o build/v2 diag/v2/main.swift &
+          wait; ls -la build
+          python - <<'P'
+          import wave,numpy as np
+          a=(np.sin(2*np.pi*440*np.arange(48000*150)/48000)*9000).astype("<i2")
+          w=wave.open("build/ton.wav","wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes(a.tobytes()); w.close()
+          P
+      - name: Stille am Computer
+        run: HELPERS='{"alt":"build/alt","v1 ohne Autostart":"build/v1","v2 nur Tap":"build/v2"}' N=5 WAIT=2 ORDERS="nur_mic helfer_dann_mic mic_dann_helfer" python diag/trial.py
+      - name: Waehrend Ton laeuft
+        if: always()
+        run: HELPERS='{"alt":"build/alt","v1 ohne Autostart":"build/v1","v2 nur Tap":"build/v2"}' N=5 WAIT=2 ORDERS="helfer_dann_mic mic_dann_helfer" TON=build/ton.wav python diag/trial.py
