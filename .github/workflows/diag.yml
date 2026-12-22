@@ -3,7 +3,7 @@ on:
   push:
     branches: [claude/diagnose-mac-ton]
 concurrency:
-  group: diag4
+  group: diag5
   cancel-in-progress: true
 permissions:
   contents: read
@@ -41,11 +41,6 @@ jobs:
           a=(np.sin(2*np.pi*440*np.arange(48000*150)/48000)*9000).astype("<i2")
           w=wave.open("build/ton.wav","wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes(a.tobytes()); w.close()
           P
-      - name: Ohne Systemaudio-Freigabe
-        env: {N: 2}
-        run: |
-          python diag/e2e.py diag/src_alt build/alt alt
-          python diag/e2e.py diag/src_neu build/v3 neu
       - name: Systemaudio-Freigabe auf dem Wegwerf-Rechner eintragen
         run: |
           for D in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
@@ -53,7 +48,7 @@ jobs:
           done
           sudo killall tccd || true; sleep 2
       - name: Computer still
-        run: HELPERS='{"alt":"build/alt","v3":"build/v3"}' N=5 WAIT=2 ORDERS="helfer_dann_mic mic_dann_helfer" python diag/trial.py
+        run: HELPERS='{"alt":"build/alt","v3":"build/v3"}' N=4 WAIT=2 ORDERS="helfer_dann_mic mic_dann_helfer" python diag/trial.py
       - name: Still starten, Video spaeter
         if: ${{ !cancelled() }}
         run: |
