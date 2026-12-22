@@ -17,7 +17,7 @@ class _FakeRecorder:
         self.release = threading.Event()
         self.stopped = False
         self.seconds = 0.0
-        self.mic_level = self.sys_level = self.mic_peak = 0.0
+        self.mic_level = self.sys_level = 0.0
         self.echo_cancel = False
         self.echo_active = False
         self.system_warning = None
@@ -25,19 +25,10 @@ class _FakeRecorder:
         self.mic_lost = False
         self.mic_sound = True
         self.error = None
-        self.cancelled = False
-        self.frames = 0
         self.out_path = Path("/nonexistent.wav")
-
-    def cancel(self):
-        self.cancelled = True
-        self.release.set()
 
     def start(self):
         self.release.wait(5)
-        if self.cancelled:
-            from myna import recorder
-            raise recorder.StartCancelled()
         if self.fail:
             raise RuntimeError(self.fail)
 
@@ -98,35 +89,13 @@ def test_start_fehler_wird_gemeldet(monkeypatch):
     assert not v.active and v.btn.isEnabled()
 
 
-def test_start_abbrechen(monkeypatch):
-    from myna.gui import record_view
-    monkeypatch.setattr(record_view, "CANCEL_AFTER_MS", 50)
-    app, v, made, shown = _view(monkeypatch)
-    v.toggle()
-    assert v.cancel_btn.isHidden()             # normaler Start: Knopf blitzt nicht auf
-    _process_until(app, lambda: not v.cancel_btn.isHidden())
-    assert not v.cancel_btn.isHidden()
-    v.cancel_btn.click()
-    _process_until(app, lambda: not v.active)
-    assert not v.active and not shown and v.btn.isEnabled() and v.cancel_btn.isHidden()
-
-
-def test_abbruch_im_moment_des_starts_beendet_die_aufnahme(monkeypatch):
-    app, v, made, shown = _view(monkeypatch)
-    v.toggle()
-    made[0].release.set()
-    v._starting.wait(2000)                     # läuft schon, die Oberfläche weiß es noch nicht
-    v.cancel_start()
-    _process_until(app, lambda: not v.active)
-    assert made[0].stopped and not v.recording
-
-
 def test_beenden_waehrend_des_starts_friert_nicht_ein(monkeypatch):
     app, v, made, shown = _view(monkeypatch)
     v.toggle()
+    made[0].release.set()
     t0 = time.monotonic()
     v.shutdown()
-    assert time.monotonic() - t0 < 1
+    assert time.monotonic() - t0 < 1 and made[0].stopped
 
 
 def test_stopp_blockiert_die_oberflaeche_nicht(monkeypatch):
@@ -151,7 +120,7 @@ def test_ausfall_wird_angezeigt(monkeypatch):
     _process_until(app, lambda: v.recording)
     made[0].mic_lost, made[0].mic_warning = True, "Das Mikrofon liefert seit 00:00:03 keinen Ton mehr."
     v._tick()
-    assert v.state_lbl.text() == "Mikrofon ausgefallen"
+    assert v.state_lbl.text() == "Aufnahme läuft ohne Mikrofon"
     assert not v.warn.isHidden() and "keinen Ton mehr" in v.warn.text()
     made[0].mic_lost, made[0].mic_warning = False, None
     v._tick()
@@ -180,3 +149,19 @@ def test_hinweis_zur_freigabe(monkeypatch):
     zustand[0] = "erlaubt"
     v.check_permission()
     assert v.perm.isHidden() and not v._perm_timer.isActive()
+
+
+def test_schweigen_ist_kein_fehler(monkeypatch):
+    """Niemand spricht, kein Video läuft: Die Aufnahme läuft einfach, ohne Warnung."""
+    app, v, made, shown = _view(monkeypatch)
+    v.toggle()
+    made[0].release.set()
+    _process_until(app, lambda: v.recording)
+    made[0].seconds, made[0].mic_level = 600.0, 0.01       # nur leises Rauschen im Raum
+    v._tick()
+    assert v.warn.isHidden() and v.state_lbl.text() == "Aufnahme läuft"
+    made[0].mic_sound = False                              # lauter Nullen: stummgeschaltet
+    v._tick()
+    assert "völlige Stille" in v.warn.text() and not v.warn.isHidden()
+    v.stop()
+    _process_until(app, lambda: not v.active)

@@ -141,6 +141,9 @@ Der Computer-Ton kann auf dem Mac ab macOS 13 (Ventura) aufgenommen werden.
 **Linux:** Der Computer-Ton wird über PulseAudio bzw. PipeWire aufgenommen (bei aktuellen
 Systemen vorhanden).
 
+**Die Aufnahme läuft ab dem Klick**, auch wenn noch niemand spricht und am Computer nichts abgespielt
+wird. Sprich oder starte dein Video, wann du willst.
+
 **Fällt das Mikrofon während der Aufnahme aus** (z. B. Headset abgezogen oder Akku leer), zeigt
 Myna einen Hinweis und verbindet es selbst neu, notfalls mit dem Standard-Mikrofon. Die Aufnahme läuft
 so lange weiter: Der Computer-Ton bleibt erhalten, statt des Mikrofons ist Stille zu hören.
@@ -236,8 +239,7 @@ Erscheint kein Hinweis oder klappt es so nicht, geht es auch von Hand:
    und `tccutil reset ScreenCapture de.robinweniger.myna`.
 3. Myna starten und den Zugriff erlauben.
 
-Hilft das nicht, den Mac neu starten. Myna nimmt notfalls nur das Mikrofon auf, wenn der
-Computer-Ton das Mikrofon blockiert, und zeigt dann einen Hinweis an.
+Hilft das nicht, den Mac neu starten.
 
 **Bei der Aufnahme fehlt der Computer-Ton (Pegel „Computer-Ton“ bleibt leer).**
 Windows: Der Ton wird von dem Gerät aufgenommen, das in Windows als **Standard-Ausgabegerät**

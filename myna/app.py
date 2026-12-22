@@ -103,6 +103,7 @@ def main() -> None:
         QMessageBox.information(None, config.APP_NAME, "Myna ist bereits geöffnet.")
         sys.exit(0)
 
+    from . import recorder
     from .gui.main_window import MainWindow
 
     win = MainWindow()
@@ -125,6 +126,8 @@ def main() -> None:
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     if args and os.path.isfile(args[0]):
         win.choose_file(args[0])  # Windows/Linux: Datei per „Öffnen mit“ übergeben
+
+    recorder.warm_up()
 
     def after_start() -> None:
         win.ensure_setup()

@@ -74,12 +74,10 @@ final class Resampler {
     }
 }
 
-/// Mischt alle Kanäle der Puffer ab Index `skip` zu einem Mono-Block.
-func mixdown(_ abl: UnsafeMutableAudioBufferListPointer, skip: Int = 0) -> [Float] {
-    guard abl.count > skip else { return [] }
-    let used = abl.count - skip
+/// Mischt alle Kanäle aller Puffer zu einem Mono-Block.
+func mixdown(_ abl: UnsafeMutableAudioBufferListPointer) -> [Float] {
     var mono: [Float] = []
-    for i in skip..<abl.count {
+    for i in 0..<abl.count {
         let buf = abl[i]
         guard let data = buf.mData else { continue }
         let ch = max(Int(buf.mNumberChannels), 1)
@@ -87,7 +85,7 @@ func mixdown(_ abl: UnsafeMutableAudioBufferListPointer, skip: Int = 0) -> [Floa
         if mono.isEmpty { mono = [Float](repeating: 0, count: frames) }
         let p = data.assumingMemoryBound(to: Float.self)
         let n = min(frames, mono.count)
-        let scale = 1.0 / Float(ch * used)
+        let scale = 1.0 / Float(ch * abl.count)
         for f in 0..<n {
             var v: Float = 0
             for c in 0..<ch { v += p[f * ch + c] }
@@ -116,25 +114,13 @@ func defaultOutputDevice() throws -> AudioDeviceID {
     return dev
 }
 
-func deviceUID(_ dev: AudioDeviceID) throws -> String {
-    var addr = address(kAudioDevicePropertyDeviceUID)
-    var uid: Unmanaged<CFString>?
-    var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
-    let st = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &uid)
-    guard st == noErr, let u = uid?.takeRetainedValue() else { throw AudioError(what: "Geräte-UID lesen", status: st) }
-    return u as String
-}
-
-/// Anzahl der Eingangspuffer eines Geräts (z. B. Headset mit Mikrofon). Diese stehen im
-/// Aggregat-Gerät vor dem Tap und werden übersprungen.
-func inputBufferCount(_ dev: AudioDeviceID) -> Int {
-    var addr = address(kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput)
-    var size: UInt32 = 0
-    guard AudioObjectGetPropertyDataSize(dev, &addr, 0, nil, &size) == noErr, size > 0 else { return 0 }
-    let mem = UnsafeMutableRawPointer.allocate(byteCount: Int(size), alignment: 16)
-    defer { mem.deallocate() }
-    guard AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, mem) == noErr else { return 0 }
-    return Int(mem.assumingMemoryBound(to: AudioBufferList.self).pointee.mNumberBuffers)
+/// Abtastrate, mit der ein Gerät gerade läuft.
+func nominalRate(_ dev: AudioDeviceID) -> Double? {
+    var addr = address(kAudioDevicePropertyNominalSampleRate)
+    var rate: Float64 = 0
+    var size = UInt32(MemoryLayout<Float64>.size)
+    let st = AudioObjectGetPropertyData(dev, &addr, 0, nil, &size, &rate)
+    return st == noErr && rate > 0 ? rate : nil
 }
 
 @available(macOS 14.2, *)
@@ -143,7 +129,6 @@ final class TapCapture {
     private var aggID = unknownID
     private var procID: AudioDeviceIOProcID?
     private let queue = DispatchQueue(label: "myna.tap")
-    private var resampler: Resampler?
 
     func start() throws {
         // Ganzer Computer-Ton als Mono-Mischung; der Ton bleibt für den Nutzer hörbar.
@@ -164,32 +149,30 @@ final class TapCapture {
               fmt.mBitsPerChannel == 32 else {
             throw AudioError(what: "Tap-Format (kein 32-Bit-Float)", status: -1)
         }
-        resampler = Resampler(rate: fmt.mSampleRate)
 
-        let outDev = try defaultOutputDevice()
-        let outUID = try deviceUID(outDev)
-        let skip = inputBufferCount(outDev)
+        // Nur der Tap, bewusst ohne Lautsprecher als Untergerät (so macht es auch Chromium): Sonst öffnete
+        // Myna z. B. bei Bluetooth-Kopfhörern das Gerät selbst mit und käme dem Mikrofon in die Quere.
         let agg: [String: Any] = [
             kAudioAggregateDeviceNameKey: "Myna Systemaudio",
             kAudioAggregateDeviceUIDKey: UUID().uuidString,
-            kAudioAggregateDeviceMainSubDeviceKey: outUID,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
-            kAudioAggregateDeviceTapAutoStartKey: true,
-            kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outUID]],
+            // Unbedingt false: Mit true wartet AudioDeviceStart, bis irgendein Programm Ton abspielt
+            // (so steht es in AudioHardware.h) – und so lange bekommt auch das Mikrofon keine Daten
+            // (gemessen auf macOS 15). Die Aufnahme soll aber sofort laufen, auch bei Stille.
+            kAudioAggregateDeviceTapAutoStartKey: false,
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true,
                                                kAudioSubTapUIDKey: desc.uuid.uuidString]],
         ]
         st = AudioHardwareCreateAggregateDevice(agg as CFDictionary, &aggID)
         guard st == noErr else { throw AudioError(what: "Aggregat-Gerät anlegen", status: st) }
 
-        st = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, queue) { [weak self] _, input, _, _, _ in
-            guard let self else { return }
-            let abl = UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))
-            self.resampler?.write(mixdown(abl, skip: skip))
+        // Löst beim ersten Mal die Abfrage „Systemaudio aufnehmen“ aus und wartet dann auf die Antwort.
+        let resampler = Resampler(rate: nominalRate(aggID) ?? fmt.mSampleRate)
+        st = AudioDeviceCreateIOProcIDWithBlock(&procID, aggID, queue) { _, input, _, _, _ in
+            resampler.write(mixdown(UnsafeMutableAudioBufferListPointer(UnsafeMutablePointer(mutating: input))))
         }
         guard st == noErr else { throw AudioError(what: "Audio-Verarbeitung anlegen", status: st) }
-        // Löst beim ersten Mal die Abfrage „Systemaudio aufnehmen“ aus.
         st = AudioDeviceStart(aggID, procID)
         guard st == noErr else { throw AudioError(what: "Aufnahme starten", status: st) }
     }
@@ -200,6 +183,7 @@ final class TapCapture {
             if let p = procID { AudioDeviceDestroyIOProcID(aggID, p) }
             AudioHardwareDestroyAggregateDevice(aggID)
             aggID = unknownID
+            procID = nil
         }
         if tapID != unknownID {
             AudioHardwareDestroyProcessTap(tapID)
@@ -267,6 +251,9 @@ var keepAlive: AnyObject?
 /// Tap und Aggregat-Gerät abbauen, bevor das Programm endet (wie Apples Beispiele/AudioCap),
 /// damit in CoreAudio nichts zurückbleibt. Läuft immer auf der Haupt-Queue.
 func finish() -> Never {
+    if keepAlive == nil {
+        _exit(0)    // Start läuft noch (z. B. fragt macOS nach der Freigabe): nicht darauf warten
+    }
     if #available(macOS 14.2, *) {
         (keepAlive as? TapCapture)?.stop()
     }
@@ -282,23 +269,32 @@ termSource.resume()
 // Hauptprogramm weg (Ausgabe-Pipe zu): sofort enden. _exit ist im Signal-Handler erlaubt;
 // das private Aggregat-Gerät räumt macOS mit dem Prozess ab.
 signal(SIGPIPE) { _ in _exit(0) }
-var tapStarted = false
-if #available(macOS 14.2, *) {
-    let tap = TapCapture()
-    do {
-        try tap.start()
-        keepAlive = tap
-        tapStarted = true
-        log("READY tap")
-    } catch {
+
+/// Kopfhörer eingesteckt, anderer Lautsprecher gewählt: Tap neu aufbauen, denn Takt und Abtastrate
+/// gehören noch zum alten Gerät. Läuft auf der Haupt-Queue, kommt also finish() nicht in die Quere.
+@available(macOS 14.2, *)
+func followOutputDevice(_ tap: TapCapture) {
+    var addr = address(kAudioHardwarePropertyDefaultOutputDevice)
+    var current = try? defaultOutputDevice()
+    AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &addr, .main) { _, _ in
+        guard let dev = try? defaultOutputDevice(), dev != current else { return }
+        current = dev
+        log("INFO: anderer Lautsprecher – Aufnahme des Computer-Tons wird neu aufgebaut")
         tap.stop()
-        log("WARN: \(error.localizedDescription) – versuche ScreenCaptureKit")
+        do {
+            try tap.start()
+        } catch {
+            log("WARN: \(error.localizedDescription)")
+            exit(5)     // Myna startet das Hilfsprogramm neu
+        }
     }
 }
-if !tapStarted {
+
+func startScreenCaptureKit() {
     Task {
         do {
             try await capture.start()
+            DispatchQueue.main.async { keepAlive = capture }
             log("READY screencapturekit")
         } catch {
             log("ERROR: \(error.localizedDescription)")
@@ -306,6 +302,28 @@ if !tapStarted {
         }
     }
 }
+
+// Neben der Haupt-Queue starten: Fragt macOS nach der Freigabe, wartet Core Audio auf die Antwort.
+// Beenden lässt sich das Programm trotzdem jederzeit.
+DispatchQueue.global(qos: .userInitiated).async {
+    if #available(macOS 14.2, *) {
+        let tap = TapCapture()
+        do {
+            try tap.start()
+            DispatchQueue.main.async {
+                keepAlive = tap
+                followOutputDevice(tap)
+            }
+            log("READY tap")
+            return
+        } catch {
+            tap.stop()
+            log("WARN: \(error.localizedDescription) – versuche ScreenCaptureKit")
+        }
+    }
+    startScreenCaptureKit()
+}
+
 // Beenden, sobald das Hauptprogramm stdin schließt
 DispatchQueue.global().async {
     while readLine() != nil {}

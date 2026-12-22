@@ -84,7 +84,9 @@ def test_mac_aufnahme_ohne_zu_grossen_puffer(tmp_path, monkeypatch):
     rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", capture_system=False, echo_cancel=False)
     mic.rec = rec
     rec._gen = 1
+    rec._open_file()
     rec._mic_loop(1)
+    rec.stop()
     assert rec.error is None
     assert rec.frames > 0
 
@@ -133,80 +135,12 @@ def test_haengendes_mikrofon_wird_neu_gestartet(tmp_path, monkeypatch):
     monkeypatch.setattr(recorder.Recorder, "TIMEOUTS", (0.5, 0.5, 0.5))
     rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", capture_system=False, echo_cancel=False)
     rec.start()
+    assert rec._first_block.wait(2)
     assert mic.opened == 2
     time.sleep(0.5)
     mic.release.set()          # der alte, hängende Versuch wacht auf – darf nichts kaputt machen
     time.sleep(0.2)
     rec.stop()
-    with wave.open(str(tmp_path / "a.wav")) as w:
-        assert w.getnframes() > 0
-
-
-class _FakeHelper:
-    """Hilfsprogramm für den Computer-Ton (macOS), solange es läuft, blockiert es das Mikrofon."""
-
-    def __init__(self):
-        import io
-        helper = self
-
-        class _Stdin(io.BytesIO):
-            def close(self):          # stdin zu -> das Hilfsprogramm räumt auf und endet
-                helper.running = False
-                super().close()
-
-        self.stdin = _Stdin()
-        self.running = True
-
-    def poll(self):
-        return None if self.running else 0
-
-    def terminate(self):
-        self.running = False
-
-    def wait(self, timeout=None):
-        return 0
-
-    def kill(self):
-        self.running = False
-
-
-class _BlockedByHelperMic(_Mic):
-    def __init__(self, *a):
-        import threading
-        super().__init__(*a)
-        self.helper = None
-        self.release = threading.Event()
-
-    def recorder(self, samplerate, channels=None, blocksize=None):
-        return _FlakyRecorder(self, hang=self.helper.running)
-
-
-def test_mac_ohne_computer_ton_wenn_mikrofon_blockiert(tmp_path, monkeypatch):
-    import sys
-    import types
-    import wave
-    from myna import recorder
-
-    mic = _BlockedByHelperMic(120, "MacBook Air-Mikrofon")
-    helper = mic.helper = _FakeHelper()
-    monkeypatch.setitem(sys.modules, "soundcard", types.SimpleNamespace(
-        all_microphones=lambda include_loopback=False: [mic], default_microphone=lambda: mic))
-    monkeypatch.setattr(sys, "platform", "darwin")
-    monkeypatch.setattr(recorder, "mac_mic_permission", lambda: "erlaubt")
-    monkeypatch.setattr(recorder.Recorder, "TIMEOUTS", (0.3, 0.3, 0.3))
-
-    def fake_start(self):
-        self._proc = helper
-        self._sys_ready.set()
-
-    monkeypatch.setattr(recorder.Recorder, "_start_mac_system", fake_start)
-    rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", echo_cancel=True)
-    rec.start()
-    assert not helper.running
-    assert not rec.capture_system
-    assert "nur das Mikrofon" in rec.system_warning
-    rec.stop()
-    mic.release.set()
     with wave.open(str(tmp_path / "a.wav")) as w:
         assert w.getnframes() > 0
 
@@ -282,6 +216,7 @@ def test_haengende_versuche_geben_das_mikrofon_frei(tmp_path, monkeypatch):
     monkeypatch.setattr(recorder.Recorder, "TIMEOUTS", (0.3, 0.3, 0.3))
     rec = recorder.Recorder("120", out_path=tmp_path / "a.wav", capture_system=False, echo_cancel=False)
     rec.start()
+    assert rec._first_block.wait(2)
     assert mic.opened == 3
     time.sleep(0.3)
     assert mic.open_units == 1          # die beiden hängenden Versuche sind wieder geschlossen
