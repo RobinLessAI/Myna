@@ -1,0 +1,30 @@
+name: Diagnose Mac-Ton
+on:
+  push:
+    branches: [claude/diagnose-mac-ton]
+permissions:
+  contents: read
+jobs:
+  diag:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "3.12"}
+      - run: pip install -q numpy soundcard psutil platformdirs requests
+      - name: Umgebung
+        run: |
+          sw_vers; uname -m; system_profiler SPAudioDataType
+          H="$(xcrun --show-sdk-path)/System/Library/Frameworks/CoreAudio.framework/Headers/AudioHardware.h"
+          grep -n -B12 "kAudioAggregateDeviceTapAutoStartKey" "$H" | head -40
+          grep -n -i "tap" "$H" | head -80
+          sudo sqlite3 "/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,client_type,auth_value from access where service like '%Micro%' or service like '%Audio%' or service like '%Screen%'" || true
+          sqlite3 "$HOME/Library/Application Support/com.apple.TCC/TCC.db" "select service,client,client_type,auth_value from access where service like '%Micro%' or service like '%Audio%'" || true
+      - run: mkdir -p build && swiftc -O -o build/alt packaging/macos/systemaudio/main.swift
+      - name: Messen
+        run: HELPERS='{"alt":"build/alt"}' N=6 python diag/trial.py
