@@ -3,7 +3,7 @@ on:
   push:
     branches: [claude/diagnose-mac-ton]
 concurrency:
-  group: diag3
+  group: diag4
   cancel-in-progress: true
 permissions:
   contents: read
@@ -33,12 +33,19 @@ jobs:
           swiftc -O -o build/alt packaging/macos/systemaudio/main.swift &
           swiftc -O -o build/v1 diag/v1/main.swift &
           swiftc -O -o build/v2 diag/v2/main.swift &
-          wait; ls -la build
+          swiftc -O -o build/v3 diag/v3/main.swift &
+          swiftc -O -o build/setout diag/setout.swift &
+          wait; ls -la build; build/setout
           python - <<'P'
           import wave,numpy as np
           a=(np.sin(2*np.pi*440*np.arange(48000*150)/48000)*9000).astype("<i2")
           w=wave.open("build/ton.wav","wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(48000); w.writeframes(a.tobytes()); w.close()
           P
+      - name: Ohne Systemaudio-Freigabe
+        env: {N: 2}
+        run: |
+          python diag/e2e.py diag/src_alt build/alt alt
+          python diag/e2e.py diag/src_neu build/v3 neu
       - name: Systemaudio-Freigabe auf dem Wegwerf-Rechner eintragen
         run: |
           for D in "/Library/Application Support/com.apple.TCC/TCC.db" "$HOME/Library/Application Support/com.apple.TCC/TCC.db"; do
@@ -46,24 +53,21 @@ jobs:
           done
           sudo killall tccd || true; sleep 2
       - name: Computer still
-        run: HELPERS='{"alt":"build/alt","v1":"build/v1","v2":"build/v2"}' N=3 WAIT=3 ORDERS="helfer_dann_mic mic_dann_helfer gleichzeitig" python diag/trial.py
+        run: HELPERS='{"alt":"build/alt","v3":"build/v3"}' N=5 WAIT=2 ORDERS="helfer_dann_mic mic_dann_helfer" python diag/trial.py
       - name: Still starten, Video spaeter
+        if: ${{ !cancelled() }}
         run: |
           python diag/spaet.py diag/src_alt build/alt alt build/ton.wav
-          python diag/spaet.py diag/src_neu build/v1 neu_v1 build/ton.wav
-          python diag/spaet.py diag/src_neu build/v2 neu_v2 build/ton.wav
-      - name: Ganze Aufnahme, Computer still
+          python diag/spaet.py diag/src_neu build/v3 neu build/ton.wav
+      - name: Ganze Aufnahme
         if: ${{ !cancelled() }}
-        env: {N: 3}
+        env: {N: 4}
         run: |
           python diag/e2e.py diag/src_alt build/alt alt
-          python diag/e2e.py diag/src_neu build/alt neu_mit_altem_Helfer
-          python diag/e2e.py diag/src_neu build/v1 neu_v1
-          python diag/e2e.py diag/src_neu build/v2 neu_v2
-      - name: Ganze Aufnahme, Ton laeuft
+          python diag/e2e.py diag/src_neu build/v3 neu
+          TON=build/ton.wav N=2 python diag/e2e.py diag/src_neu build/v3 neu; pkill afplay || true
+      - name: Lautsprecher wechseln
         if: ${{ !cancelled() }}
-        env: {TON: build/ton.wav, N: 2}
         run: |
-          python diag/e2e.py diag/src_alt build/alt alt; pkill afplay || true
-          python diag/e2e.py diag/src_neu build/v1 neu_v1; pkill afplay || true
-          python diag/e2e.py diag/src_neu build/v2 neu_v2; pkill afplay || true
+          python diag/wechsel.py diag/src_alt build/alt alt build/ton.wav
+          python diag/wechsel.py diag/src_neu build/v3 neu build/ton.wav

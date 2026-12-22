@@ -371,6 +371,7 @@ class Recorder:
     # einer Sekunde; Bluetooth-Geräte brauchen länger, deshalb wächst die Geduld mit jedem Versuch.
     TIMEOUTS = (3.0, 5.0, 8.0)
     STALL_AFTER = 2.0        # so lange keine Daten während der Aufnahme = Mikrofon ausgefallen
+    MIC_HEAD_START = 1.0     # Mac: so lange hat das Mikrofon Vortritt vor dem Computer-Ton
     SYS_STALL_AFTER = 4.0    # Mac: so lange keine Daten vom Hilfsprogramm = Computer-Ton ausgefallen
     SYS_RESTARTS = 3         # so oft hintereinander wird der Computer-Ton neu gestartet
     SYS_STABLE = 60.0        # lief er so lange, zählen frühere Neustarts nicht mehr
@@ -446,11 +447,8 @@ class Recorder:
             raise RuntimeError(f"Die Aufnahme kann nicht gespeichert werden ({e}).") from e
         self._last_block = self._t0     # ab hier läuft die Uhr der Aufnahme
         self._sys.enabled = True
-        if self.capture_system:
-            if sys.platform == "darwin":
-                self._start_mac_system()
-            else:
-                self._run(self._loopback_loop, "computer-audio")
+        if self.capture_system and sys.platform != "darwin":    # Mac: siehe _connect()
+            self._run(self._loopback_loop, "computer-audio")
         self._run(self._watch, "mikrofon-wache")
 
     def _run(self, target, name: str) -> None:
@@ -643,6 +641,9 @@ class Recorder:
         if not first:
             self._mic_missing(began)
         filled, attempt, next_try, paused = 0, 0, 0.0, False
+        # Mac: Erst das Mikrofon öffnen, dann den Computer-Ton – gleichzeitig können sie sich gegenseitig
+        # aufhalten. Lässt das Mikrofon auf sich warten, startet der Computer-Ton trotzdem.
+        system_due = first and self.capture_system and sys.platform == "darwin"
         while not self._stop.is_set() and not self.error:
             now = time.monotonic()
             if self._just_allowed():
@@ -660,6 +661,9 @@ class Recorder:
                 self._open_mic_thread()
                 next_try = now + self.TIMEOUTS[min(attempt, len(self.TIMEOUTS) - 1)]
                 attempt += 1
+            if system_due and (self._first_block.is_set() or now - self._t0 >= self.MIC_HEAD_START):
+                system_due = False
+                self._start_mac_system()
             with self._lock:
                 if self._first_block.is_set():
                     break
@@ -681,16 +685,19 @@ class Recorder:
             self.mic_warning = f"Das Mikrofon war von {_clock(began)} bis {_clock(self.seconds)} nicht zu hören."
             if before and self.active_mic != before:
                 self.mic_warning += f" Seitdem wird mit „{self.active_mic}“ aufgenommen."
-        if paused:
+        if system_due:
+            self._start_mac_system()
+        elif paused:
             self._restart_mac_system("machte dem Mikrofon Platz")
 
     def _mic_missing(self, began: float) -> None:
         self.mic_level = 0.0
         self.mic_lost = True
-        self.mic_warning = (f"Das Mikrofon liefert seit {_clock(began)} keine Daten. Ist es angeschlossen? "
+        since = f"seit {_clock(began)}" if began >= 1 else "noch"
+        self.mic_warning = (f"Das Mikrofon liefert {since} keine Daten. Ist es angeschlossen? "
                             "Myna verbindet es, sobald es geht."
                             + (" Der Computer-Ton wird weiter aufgenommen." if self.capture_system else ""))
-        print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon „{self.active_mic}“ liefert seit {_clock(began)} keine Daten",
+        print(f"{_dt.datetime.now():%H:%M:%S} Mikrofon „{self.active_mic}“ liefert {since} keine Daten",
               flush=True)
 
     def _check_mac_system(self) -> None:
