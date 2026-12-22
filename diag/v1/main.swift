@@ -175,6 +175,8 @@ final class TapCapture {
             kAudioAggregateDeviceMainSubDeviceKey: outUID,
             kAudioAggregateDeviceIsPrivateKey: true,
             kAudioAggregateDeviceIsStackedKey: false,
+            // Unbedingt false: Mit true wartet AudioDeviceStart, bis irgendein Programm Ton abspielt
+            // (so steht es in AudioHardware.h) – und so lange liefert macOS auch keinen Mikrofon-Ton.
             kAudioAggregateDeviceTapAutoStartKey: false,
             kAudioAggregateDeviceSubDeviceListKey: [[kAudioSubDeviceUIDKey: outUID]],
             kAudioAggregateDeviceTapListKey: [[kAudioSubTapDriftCompensationKey: true,
@@ -267,6 +269,9 @@ var keepAlive: AnyObject?
 /// Tap und Aggregat-Gerät abbauen, bevor das Programm endet (wie Apples Beispiele/AudioCap),
 /// damit in CoreAudio nichts zurückbleibt. Läuft immer auf der Haupt-Queue.
 func finish() -> Never {
+    if keepAlive == nil {
+        _exit(0)    // Start läuft noch (z. B. fragt macOS nach der Freigabe): nicht darauf warten
+    }
     if #available(macOS 14.2, *) {
         (keepAlive as? TapCapture)?.stop()
     }
@@ -282,29 +287,36 @@ termSource.resume()
 // Hauptprogramm weg (Ausgabe-Pipe zu): sofort enden. _exit ist im Signal-Handler erlaubt;
 // das private Aggregat-Gerät räumt macOS mit dem Prozess ab.
 signal(SIGPIPE) { _ in _exit(0) }
-var tapStarted = false
-if #available(macOS 14.2, *) {
-    let tap = TapCapture()
-    do {
-        try tap.start()
-        keepAlive = tap
-        tapStarted = true
-        log("READY tap")
-    } catch {
-        tap.stop()
-        log("WARN: \(error.localizedDescription) – versuche ScreenCaptureKit")
-    }
-}
-if !tapStarted {
+
+func startScreenCaptureKit() {
     Task {
         do {
             try await capture.start()
+            DispatchQueue.main.async { keepAlive = capture }
             log("READY screencapturekit")
         } catch {
             log("ERROR: \(error.localizedDescription)")
             exit(2)
         }
     }
+}
+
+// Neben der Haupt-Queue starten: Fragt macOS nach der Freigabe, wartet Core Audio auf die Antwort.
+// Beenden lässt sich das Programm trotzdem jederzeit.
+DispatchQueue.global(qos: .userInitiated).async {
+    if #available(macOS 14.2, *) {
+        let tap = TapCapture()
+        do {
+            try tap.start()
+            DispatchQueue.main.async { keepAlive = tap }
+            log("READY tap")
+            return
+        } catch {
+            tap.stop()
+            log("WARN: \(error.localizedDescription) – versuche ScreenCaptureKit")
+        }
+    }
+    startScreenCaptureKit()
 }
 // Beenden, sobald das Hauptprogramm stdin schließt
 DispatchQueue.global().async {
