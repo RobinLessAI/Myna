@@ -3,7 +3,7 @@ on:
   push:
     branches: [claude/diagnose-mac-ton]
 concurrency:
-  group: diag2
+  group: diag3
   cancel-in-progress: true
 permissions:
   contents: read
@@ -47,8 +47,13 @@ jobs:
           sudo killall tccd || true; sleep 2
       - name: Computer still
         run: HELPERS='{"alt":"build/alt","v1":"build/v1","v2":"build/v2"}' N=3 WAIT=3 ORDERS="helfer_dann_mic mic_dann_helfer gleichzeitig" python diag/trial.py
+      - name: Still starten, Video spaeter
+        run: |
+          python diag/spaet.py diag/src_alt build/alt alt build/ton.wav
+          python diag/spaet.py diag/src_neu build/v1 neu_v1 build/ton.wav
+          python diag/spaet.py diag/src_neu build/v2 neu_v2 build/ton.wav
       - name: Ganze Aufnahme, Computer still
-        if: always()
+        if: ${{ !cancelled() }}
         env: {N: 3}
         run: |
           python diag/e2e.py diag/src_alt build/alt alt
@@ -56,7 +61,7 @@ jobs:
           python diag/e2e.py diag/src_neu build/v1 neu_v1
           python diag/e2e.py diag/src_neu build/v2 neu_v2
       - name: Ganze Aufnahme, Ton laeuft
-        if: always()
+        if: ${{ !cancelled() }}
         env: {TON: build/ton.wav, N: 2}
         run: |
           python diag/e2e.py diag/src_alt build/alt alt; pkill afplay || true

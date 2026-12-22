@@ -372,7 +372,8 @@ class Recorder:
     TIMEOUTS = (3.0, 5.0, 8.0)
     STALL_AFTER = 2.0        # so lange keine Daten während der Aufnahme = Mikrofon ausgefallen
     SYS_STALL_AFTER = 4.0    # Mac: so lange keine Daten vom Hilfsprogramm = Computer-Ton ausgefallen
-    SYS_RESTARTS = 3         # so oft wird der Computer-Ton während einer Aufnahme neu gestartet
+    SYS_RESTARTS = 3         # so oft hintereinander wird der Computer-Ton neu gestartet
+    SYS_STABLE = 60.0        # lief er so lange, zählen frühere Neustarts nicht mehr
     MAX_GAP = 5.0            # längere Sprünge der Uhr (Ruhezustand) nicht mit Stille auffüllen
 
     def __init__(self, mic_id: str | None, out_path: Path | None = None,
@@ -647,13 +648,15 @@ class Recorder:
             if self._just_allowed():
                 next_try = now      # gleich neu öffnen, nicht erst die laufende Wartezeit absitzen
             if now >= next_try:
-                if attempt == 1:
-                    if first:
-                        self._mic_missing(began)
-                    if self._proc is not None:
-                        # Mac: Das Mikrofon hat Vorrang. Vielleicht blockiert es der Computer-Ton.
-                        paused = True
-                        self._stop_mac_system()
+                if attempt == 1 and first:
+                    self._mic_missing(began)
+                if paused:      # der Computer-Ton war nicht schuld: gleich wieder aufnehmen
+                    paused = False
+                    self._start_mac_system()
+                elif attempt == 1 and self._proc is not None and not self._mic_failed and not self._awaiting:
+                    # Mac: Das Mikrofon hängt. Einen Versuch lang prüfen, ob der Computer-Ton es blockiert.
+                    paused = True
+                    self._stop_mac_system()
                 self._open_mic_thread()
                 next_try = now + self.TIMEOUTS[min(attempt, len(self.TIMEOUTS) - 1)]
                 attempt += 1
@@ -694,7 +697,11 @@ class Recorder:
         """Mac: Der Tap liefert ständig Daten, auch bei Stille. Bleiben sie aus, neu starten (z. B. nach
         dem Wechsel auf einen anderen Lautsprecher). Für ScreenCaptureKit ist das nicht zugesichert."""
         now = time.monotonic()
-        if self.system_active:
+        if self._proc.poll() is not None:
+            if self._sys_last > self._sys_started:      # lief schon und ist abgestürzt
+                self._stop_mac_system()
+                self._restart_mac_system("wurde unerwartet beendet")
+        elif self.system_active:
             if self.system_warning == SYS_NO_DATA:
                 self.system_warning = None
             if self._sys_kind == "tap" and now - self._sys_last > self.SYS_STALL_AFTER:
@@ -705,6 +712,8 @@ class Recorder:
             self.system_warning = SYS_NO_DATA    # nicht neu starten: vielleicht fragt macOS gerade
 
     def _restart_mac_system(self, why: str) -> None:
+        if self._sys_last - self._sys_started > self.SYS_STABLE:
+            self._sys_restarts = 0
         self._sys_restarts += 1
         print(f"{_dt.datetime.now():%H:%M:%S} Computer-Ton {why} – Neustart {self._sys_restarts}", flush=True)
         if self._stop.is_set():
@@ -828,13 +837,8 @@ class Recorder:
                 print(f"{_dt.datetime.now():%H:%M:%S} Computer-Ton läuft ({self._sys_last - self._t0:.1f} s nach "
                       "dem Klick)", flush=True)
             self._sys.push(np.frombuffer(chunk[:usable], dtype="<f4").astype(np.float32))
-        if proc is not self._proc:
-            return      # absichtlich beendet oder schon ersetzt
-        lost = self.system_active and not self._stop.is_set()
-        self.system_active = False
-        if lost and not self.system_warning:
-            self.system_warning = ("Der Computer-Ton wird nicht mehr aufgenommen. Bitte die Aufnahme beenden und "
-                                   "neu starten, wenn er gebraucht wird. Das Mikrofon läuft weiter.")
+        if proc is self._proc:      # sonst absichtlich beendet oder schon ersetzt
+            self.system_active = False      # die Wache startet es neu
 
     def _mac_stderr(self, proc) -> None:
         for raw in proc.stderr:
@@ -844,7 +848,7 @@ class Recorder:
                 continue
             if line.startswith("READY"):
                 self._sys_kind = line[5:].strip()
-            if line.startswith("ERROR"):
+            if line.startswith("ERROR") and self._sys_last < self._sys_started:   # hat nie Ton geliefert
                 self.system_warning = (
                     "Computer-Audio ist nicht freigegeben. Bitte unter Systemeinstellungen → "
                     "Datenschutz & Sicherheit → Bildschirm- & Systemaudioaufnahme „Myna“ "
