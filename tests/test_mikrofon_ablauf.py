@@ -28,6 +28,7 @@ class _Geraet:
             def __init__(self):
                 self._queue, self._record_event = [], threading.Event()   # wie soundcard auf dem Mac
                 self.stumm = geraet.modus == "stumm"
+                self.faellig = time.monotonic()
 
             def __enter__(self):
                 return self
@@ -41,7 +42,9 @@ class _Geraet:
                 if geraet.modus == "haengt":
                     self._record_event.wait(20)     # erst _wake() beendet das Warten
                     return np.zeros((numframes, 1), dtype=np.float32)
-                time.sleep(numframes / samplerate)
+                # Taktet wie echte Hardware nach der Uhr, auch wenn sleep() auf einem lahmen Rechner überzieht
+                self.faellig += numframes / samplerate
+                time.sleep(max(0.0, self.faellig - time.monotonic()))
                 pegel = 0.1 if geraet.modus == "ton" and not self.stumm else 0.0
                 return np.full((numframes, 1), pegel, dtype=np.float32)
 
