@@ -1,0 +1,78 @@
+{
+  "_hinweis": "Modellkatalog. 'repo' und 'file' verweisen auf huggingface.co. Hier können Modelle getauscht werden, ohne den Programmcode zu ändern.",
+  "whisper": {
+    "small": {
+      "label": "Whisper small",
+      "repo": "Systran/faster-whisper-small",
+      "size_gb": 0.5,
+      "license": "MIT-Lizenz",
+      "name": "Whisper small",
+      "publisher": "OpenAI"
+    },
+    "large-v3-turbo": {
+      "label": "Whisper large-v3-turbo",
+      "repo": "mobiuslabsgmbh/faster-whisper-large-v3-turbo",
+      "size_gb": 1.6,
+      "license": "MIT-Lizenz",
+      "name": "Whisper large-v3-turbo",
+      "publisher": "OpenAI"
+    }
+  },
+  "llm": {
+    "qwen3-4b": {
+      "label": "Qwen3-4B-Instruct-2507",
+      "repo": "unsloth/Qwen3-4B-Instruct-2507-GGUF",
+      "file": "Qwen3-4B-Instruct-2507-Q4_K_M.gguf",
+      "size_gb": 2.5,
+      "license": "Apache 2.0",
+      "name": "Qwen3-4B-Instruct-2507",
+      "publisher": "Alibaba Qwen",
+      "quant": "Q4_K_M"
+    },
+    "qwen3-8b": {
+      "label": "Qwen3-8B",
+      "repo": "Qwen/Qwen3-8B-GGUF",
+      "file": "Qwen3-8B-Q4_K_M.gguf",
+      "size_gb": 5.0,
+      "license": "Apache 2.0",
+      "system_suffix": " /no_think",
+      "name": "Qwen3-8B",
+      "publisher": "Alibaba Qwen",
+      "quant": "Q4_K_M"
+    }
+  },
+  "profiles": {
+    "kompakt": {
+      "label": "Kompakt",
+      "description": "Für ältere oder schwächere Rechner. Ab 8 GB Arbeitsspeicher.",
+      "whisper": "small",
+      "llm": "qwen3-4b",
+      "n_ctx": 6144
+    },
+    "standard": {
+      "label": "Standard",
+      "description": "Für die meisten Rechner. Ab 12 GB Arbeitsspeicher.",
+      "whisper": "large-v3-turbo",
+      "llm": "qwen3-4b",
+      "n_ctx": 12288
+    },
+    "stark": {
+      "label": "Stark",
+      "description": "Für leistungsfähige Rechner. Ab 24 GB Arbeitsspeicher (auch Apple M-Chip mit 24 GB).",
+      "whisper": "large-v3-turbo",
+      "llm": "qwen3-8b",
+      "n_ctx": 16384
+    }
+  },
+  "speaker": {
+    "wespeaker-resnet34": {
+      "name": "WeSpeaker ResNet34 (VoxCeleb)",
+      "publisher": "WeSpeaker",
+      "license": "CC BY 4.0",
+      "repo": "csukuangfj/speaker-embedding-models",
+      "file": "wespeaker_en_voxceleb_resnet34.onnx",
+      "size_gb": 0.027
+    }
+  },
+  "speaker_model": "wespeaker-resnet34"
+}

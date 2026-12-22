@@ -44,3 +44,17 @@ jobs:
       - name: Waehrend Ton laeuft
         if: always()
         run: HELPERS='{"alt":"build/alt","v1 ohne Autostart":"build/v1","v2 nur Tap":"build/v2"}' N=5 WAIT=2 ORDERS="helfer_dann_mic mic_dann_helfer" TON=build/ton.wav python diag/trial.py
+      - name: Ganze Aufnahme, Computer still
+        if: always()
+        run: |
+          python diag/e2e.py diag/src_alt build/alt alt
+          python diag/e2e.py diag/src_neu build/alt neu_mit_altem_Helfer
+          python diag/e2e.py diag/src_neu build/v1 neu_v1
+          python diag/e2e.py diag/src_neu build/v2 neu_v2
+      - name: Ganze Aufnahme, Ton laeuft
+        if: always()
+        env: {TON: build/ton.wav}
+        run: |
+          python diag/e2e.py diag/src_alt build/alt alt; pkill afplay || true
+          python diag/e2e.py diag/src_neu build/v1 neu_v1; pkill afplay || true
+          python diag/e2e.py diag/src_neu build/v2 neu_v2; pkill afplay || true
