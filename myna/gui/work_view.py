@@ -5,8 +5,8 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from PySide6.QtCore import QSize, Qt, QTimer
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit,
+from PySide6.QtCore import QEvent, QSize, Qt, QTimer
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QFrame, QGridLayout, QHBoxLayout, QLabel, QLineEdit, QMenu,
                                QPlainTextEdit, QProgressBar, QPushButton, QScrollArea, QStackedWidget,
                                QTextBrowser, QTextEdit, QVBoxLayout, QWidget)
 
@@ -153,6 +153,41 @@ def _scroll(inner: QWidget) -> QScrollArea:
     return sa
 
 
+class CardArea(QScrollArea):
+    """Sprecherkarten: so hoch wie nötig, höchstens das halbe Fenster – dann wird gescrollt.
+
+    Erkennt die KI viele Sprecher, bliebe sonst kein Platz für das Transkript."""
+
+    def __init__(self):
+        super().__init__()
+        self.setWidgetResizable(True)
+        self.setFrameShape(QFrame.NoFrame)
+        self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
+        inner = QWidget()
+        inner.setObjectName("SpkCards")
+        inner.setStyleSheet("#SpkCards { background:#fff; }")
+        self.grid = QGridLayout(inner)
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        self.grid.setHorizontalSpacing(12)
+        self.grid.setVerticalSpacing(12)
+        self.setWidget(inner)
+
+    def fit(self) -> None:
+        width = self.viewport().width()
+        need = self.grid.heightForWidth(width) if self.grid.hasHeightForWidth() else self.grid.sizeHint().height()
+        self.setFixedHeight(max(1, min(need, self.window().height() // 2)))
+
+    def eventFilter(self, obj, e) -> bool:  # noqa: N802 – QScrollArea beobachtet so den Inhalt
+        done = super().eventFilter(obj, e)
+        if e.type() == QEvent.LayoutRequest:    # neue Karten oder andere Texte
+            self.fit()
+        return done
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self.fit()
+
+
 class WorkView(QWidget):
     def __init__(self, ctrl: "MainWindow"):
         super().__init__()
@@ -223,6 +258,10 @@ class WorkView(QWidget):
         self._build_transcript()
         self._build_summary()
         self._build_download()
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self.spk_cards.fit()
 
     # ================================================================ Start
     def _build_start(self) -> None:
@@ -320,16 +359,18 @@ class WorkView(QWidget):
         tl = QVBoxLayout()
         tl.setSpacing(2)
         tl.addWidget(label("Wer spricht? Namen vergeben", "H2"))
-        tl.addWidget(label("Hör dir die Stimmproben an und gib den Sprechern Namen. Gleiche Namen werden "
-                           "zusammengeführt.", "Small", wrap=True))
+        tl.addWidget(label("Hör dir die Stimmproben an und vergib Namen. Gehören zwei Karten zur selben Person, "
+                           "führe sie zusammen.", "Small", wrap=True))
         top.addLayout(tl, 1)
+        self.undo_btn = button("Rückgängig", "Ghost", "undo", slot=self.ctrl.undo_merge,
+                               tip="Letztes Zusammenführen zurücknehmen")
+        top.addWidget(self.undo_btn, 0, Qt.AlignTop)
         self.panel_done = button("Fertig", slot=lambda: self.ctrl.set_panel(False))
         top.addWidget(self.panel_done, 0, Qt.AlignTop)
         pl.addLayout(top)
-        self.spk_grid = QGridLayout()
-        self.spk_grid.setHorizontalSpacing(12)
-        self.spk_grid.setVerticalSpacing(12)
-        pl.addLayout(self.spk_grid)
+        self.spk_cards = CardArea()
+        self.spk_grid = self.spk_cards.grid
+        pl.addWidget(self.spk_cards)
         lay.addWidget(self.spk_panel)
 
         self.spk_bar = QFrame()
@@ -342,17 +383,20 @@ class WorkView(QWidget):
         bl.addWidget(ic)
         self.spk_bar_text = label("", "Muted")
         bl.addWidget(self.spk_bar_text, 1)
-        bl.addWidget(button("Namen bearbeiten", "Ghost", "edit", slot=lambda: self.ctrl.set_panel(True)))
+        bl.addWidget(button("Sprecher bearbeiten", "Ghost", "edit", slot=lambda: self.ctrl.set_panel(True)))
         lay.addWidget(self.spk_bar)
 
         tools = QHBoxLayout()
         tools.setContentsMargins(24, 10, 24, 6)
+        tools.setSpacing(10)
         self.ts_check = QCheckBox("Zeitstempel")
         self.ts_check.toggled.connect(lambda on: self.ctrl.set_option("timestamps", on))
         tools.addWidget(self.ts_check)
         tools.addStretch(1)
         self.tr_info = label("", "Small")
         tools.addWidget(self.tr_info)
+        self.listen_btn = button("Anhören", slot=lambda: self.ctrl.player_bar.toggle(self.ctrl.entry))
+        tools.addWidget(self.listen_btn)
         tools.addWidget(button("Kopieren", icon="copy", slot=lambda: self.ctrl.copy("transcript")))
         lay.addLayout(tools)
 
@@ -416,6 +460,8 @@ class WorkView(QWidget):
             other.setStyleSheet("QPushButton { font-size:12px; padding:4px 8px; }")
             bl.addWidget(other, 0, Qt.AlignLeft)
             bl.addStretch(1)
+            if len(stats) > 1:
+                bl.addWidget(self._merge_button(i, len(stats)), 0, Qt.AlignLeft)
             name = QLineEdit()
             name.setPlaceholderText("Name, z. B. Anna")
             name.setAccessibleName(f"Name für Sprecher {i + 1}")
@@ -429,9 +475,42 @@ class WorkView(QWidget):
             bl.addWidget(auto)
             self.spk_grid.addWidget(box, i // cols, i % cols)
             self._speaker_widgets.append({"play": play, "quote": quote, "other": other, "name": name})
-        for k in range(cols):
-            self.spk_grid.setColumnStretch(k, 1)
+        for k in range(3):      # auch Spalten zurücksetzen, die jetzt nicht mehr gebraucht werden
+            self.spk_grid.setColumnStretch(k, int(k < cols))
         self.update_samples()
+
+    def _merge_button(self, i: int, count: int) -> QPushButton:
+        c = self.ctrl
+        b = button("Zusammenführen mit …", "Ghost", "merge", size=14)
+        b.setStyleSheet("QPushButton { font-size:12px; padding:4px 8px; }"
+                        "QPushButton::menu-indicator { image:none; width:0; }")
+        b.setAccessibleName(f"Sprecher {i + 1} mit einem anderen Sprecher zusammenführen")
+        menu = QMenu(b)
+        for k in range(count):
+            if k != i:
+                # Erst nach dem Klick ausführen: Dabei werden die Karten samt diesem Menü neu gebaut
+                act = menu.addAction("", lambda k=k: QTimer.singleShot(0, lambda: c.merge_speakers(i, k)))
+                act.setIcon(icons.icon("dot", theme.speaker_color(k)[0], 14))
+        menu.aboutToShow.connect(lambda: self._name_merge_menu(menu, i))
+        b.setMenu(menu)
+        return b
+
+    def _name_merge_menu(self, menu: QMenu, i: int) -> None:
+        """Namen können seit dem Aufbau der Karten geändert worden sein."""
+        tr = self.ctrl.transcript
+        others = [k for k in range(len(self._speaker_widgets)) if k != i]
+        for act, k in zip(menu.actions(), others):
+            name = tr.speaker_name(k)
+            text = name if name == f"Sprecher {k + 1}" else f"{name} (Sprecher {k + 1})"
+            act.setText(text.replace("&", "&&"))
+
+    def update_play(self) -> None:
+        e = self.ctrl.entry
+        on = e is not None and self.ctrl.player_bar.is_playing(e.id)
+        self.listen_btn.setVisible(e is not None and bool(e.source))
+        self.listen_btn.setText("Anhalten" if on else "Anhören")
+        self.listen_btn.setIcon(icons.icon("pause" if on else "play", theme.TEXT_2, 16))
+        self.listen_btn.setToolTip("Aufnahme anhalten" if on else "Komplette Aufnahme anhören")
 
     def update_samples(self) -> None:
         c = self.ctrl
@@ -617,6 +696,8 @@ class WorkView(QWidget):
             self.rebuild_speakers()
         self.spk_panel.setVisible(has_spk and c.panel_open and not busy)
         self.spk_bar.setVisible(has_spk and (not c.panel_open or busy))
+        self.undo_btn.setVisible(bool(c.merges))
+        self.update_play()
         if has_spk:
             names = c.participants()
             self.spk_bar_text.setText(f"{len(names)} Sprecher erkannt: " + ", ".join(names))

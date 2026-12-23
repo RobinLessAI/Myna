@@ -73,6 +73,7 @@ def _meter() -> QProgressBar:
 
 class RecordView(QWidget):
     finished = Signal(str)      # Pfad der gespeicherten Aufnahme
+    starting = Signal()         # Klick auf „Aufnahme starten“
     started = Signal()
     tick = Signal(str)          # Zeit für die Seitenleiste ("" = keine Aufnahme)
 
@@ -303,6 +304,7 @@ class RecordView(QWidget):
             self.start()
 
     def start(self) -> None:
+        self.starting.emit()
         mic_id = self.mic_box.currentData()
         self.settings["microphone"] = mic_id
         mic_name = self.mic_box.currentText() if mic_id is not None else None

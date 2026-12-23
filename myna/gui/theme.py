@@ -110,6 +110,12 @@ QProgressBar {{ border: none; background: transparent; }}
 QProgressBar::chunk {{ background: {ACCENT}; }}
 QProgressBar#Meter {{ background: #eef0f4; border-radius: 4px; }}
 QProgressBar#Meter::chunk {{ background: #22c55e; border-radius: 4px; }}
+QSlider {{ min-height: 20px; }}
+QSlider::groove:horizontal {{ height: 4px; background: #e5e7eb; border-radius: 2px; }}
+QSlider::sub-page:horizontal {{ height: 4px; background: {ACCENT}; border-radius: 2px; }}
+QSlider::handle:horizontal {{ width: 14px; height: 14px; margin: -5px 0; border-radius: 7px; background: {ACCENT}; }}
+QSlider::handle:horizontal:focus {{ border: 2px solid {ACCENT_LINE}; width: 12px; height: 12px; margin: -6px 0;
+    border-radius: 8px; }}
 QScrollArea {{ border: none; background: transparent; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; margin: 2px; }}
 QScrollBar::handle:vertical {{ background: #d1d5db; border-radius: 4px; min-height: 30px; }}

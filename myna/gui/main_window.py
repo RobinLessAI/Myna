@@ -12,7 +12,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QGuiApplication, QKeySequence, QShortcut
 from PySide6.QtWidgets import (QFileDialog, QHBoxLayout, QMainWindow, QMessageBox, QProgressDialog,
-                               QStackedWidget, QWidget)
+                               QStackedWidget, QVBoxLayout, QWidget)
 
 from .. import archive, config, exporter, models, templates
 from ..player import Player
@@ -22,6 +22,7 @@ from . import icons
 from .archive_view import ArchiveView
 from .chat_view import ChatView
 from .info_dialog import InfoDialog
+from .player_bar import PlayerBar
 from .record_view import RecordView
 from .settings_view import SettingsView
 from .setup_dialog import SetupDialog
@@ -68,6 +69,7 @@ class MainWindow(QMainWindow):
         self.speaker_version = 0
         self.playing_speaker: int | None = None
         self.sample_idx: dict[int, int] = {}
+        self.merges: list[tuple] = []      # zusammengeführte Sprecher, für „Rückgängig“
         self.summary_md = ""
         self.summary_label = ""
         self._pending: archive.Entry | None = None
@@ -118,12 +120,19 @@ class MainWindow(QMainWindow):
         self.chat = ChatView(self)
         self.templates_view = TemplatesView(self)
         self.settings_view = SettingsView(self)
+        self.player_bar = PlayerBar(self)
         for w in (self.work, self.archive_view, self.record, self.chat, self.templates_view, self.settings_view):
             self.stack.addWidget(w)
-        lay.addWidget(self.stack, 1)
+        right = QVBoxLayout()
+        right.setSpacing(0)
+        right.addWidget(self.stack, 1)
+        right.addWidget(self.player_bar)
+        lay.addLayout(right, 1)
         self.setCentralWidget(central)
         self.toast_w = Toast(central)
 
+        self.player_bar.changed.connect(self._on_player_changed)
+        self.record.starting.connect(self._on_recording_starting)
         self.record.started.connect(self._on_recording_started)
         self.record.finished.connect(self._on_recording_saved)
         self.record.tick.connect(self.sidebar.set_recording)
@@ -146,13 +155,13 @@ class MainWindow(QMainWindow):
             self.settings_view.refresh()
 
     def toast(self, text: str) -> None:
-        self.toast_w.show_text(text)
+        self.toast_w.show_text(text, bottom=self.player_bar.height() if self.player_bar.isVisible() else 0)
 
     def navigate(self, page: str) -> None:
         if page not in PAGES:
             return
         if page != "work":
-            self._stop_playback()
+            self.stop_sample()
         self.page = page
         self.stack.setCurrentIndex(PAGES.index(page))
         self.sidebar.set_current(page, self.entry.id if (page == "work" and self.entry) else None)
@@ -180,7 +189,7 @@ class MainWindow(QMainWindow):
 
     # ============================================================ Dokument
     def _reset_doc(self) -> None:
-        self._stop_playback()
+        self.stop_sample()
         self._flush_summary_edit()
         if self._save_timer.isActive():     # noch nicht gespeicherte Sprechernamen
             self._save_timer.stop()
@@ -195,6 +204,7 @@ class MainWindow(QMainWindow):
         self.seg = "tr"
         self.panel_open = False
         self.sample_idx = {}
+        self.merges = []
         self.speaker_version += 1
         self.summary_md = ""
         self.summary_label = ""
@@ -257,6 +267,7 @@ class MainWindow(QMainWindow):
         archive.rename(e, name)
         if self.entry and self.entry.id == e.id:
             self.entry.name = e.name
+        self.player_bar.rename(e)
         self._reload_entries()
         self.toast(f"Umbenannt in „{e.name}“")
 
@@ -266,6 +277,8 @@ class MainWindow(QMainWindow):
                 self.toast("⚠  Der Eintrag wird gerade verarbeitet.")
                 return
             self._reset_doc()
+        if self.player_bar.entry_id == e.id:
+            self.player_bar.unload()        # Windows löscht keine Datei, die noch offen ist
         archive.delete(e)
         self._reload_entries()
         self.toast(f"„{e.name}“ gelöscht")
@@ -435,7 +448,7 @@ class MainWindow(QMainWindow):
                                     "Bitte zuerst eine eigene Anweisung eingeben."
                                     if self.settings.get("template") == CUSTOM else "Bitte zuerst eine Vorlage wählen.")
             return
-        self._stop_playback()
+        self.stop_sample()
         self._flush_summary_edit()
         profile = self.current_profile()
         speakers = self.settings.get("speakers", "auto")
@@ -451,6 +464,7 @@ class MainWindow(QMainWindow):
             self.summary_label = ""
             self.work.show_summary("")
             self.sample_idx = {}
+            self.merges = []
             self.speaker_version += 1
             self.chat.clear()
             self.seg = "tr"
@@ -658,7 +672,17 @@ class MainWindow(QMainWindow):
         if self.worker and not self.worker.cancel_event.is_set():
             self.status_text = text
 
+    # ============================================================== Anhören
+    def _on_player_changed(self) -> None:
+        self.archive_view.update_play()
+        self.work.update_play()
+
     # ============================================================== Aufnahme
+    def _on_recording_starting(self) -> None:
+        """Was Myna selbst abspielt, soll nicht in der neuen Aufnahme landen."""
+        self.stop_sample()
+        self.player_bar.unload()
+
     def _on_recording_started(self) -> None:
         self.refresh_all()
 
@@ -684,9 +708,7 @@ class MainWindow(QMainWindow):
         return [tr.speaker_name(self.speaker_owner(i)) for i in range(n)]
 
     def _num_speakers(self) -> int:
-        tr = self.transcript
-        labels = [s.speaker for s in tr.segments if s.speaker is not None] if tr else []
-        return max(labels) + 1 if labels else 0
+        return self.transcript.num_speakers if self.transcript else 0
 
     def speaker_owner(self, idx: int | None) -> int | None:
         """Gleiche Namen werden zusammengeführt: Index des ersten Sprechers mit diesem Namen."""
@@ -741,13 +763,14 @@ class MainWindow(QMainWindow):
 
     def play_sample(self, i: int) -> None:
         if self.playing_speaker == i:
-            self._stop_playback()
+            self.stop_sample()
             return
         lst = self._samples(i)
         if not lst:
             return
         s = lst[self.sample_idx.get(i, 0) % len(lst)]
         path = str(self.entry.samples_dir / s["file"])
+        self.player_bar.pause()
         self.playing_speaker = i
         self._play_path = path
         self.player.play(path, lambda err, p=path: self._play_done.emit(p, err))
@@ -762,7 +785,7 @@ class MainWindow(QMainWindow):
         if err:
             self.toast("⚠  " + err)
 
-    def _stop_playback(self) -> None:
+    def stop_sample(self) -> None:
         if self.playing_speaker is not None or self._play_path:
             self.player.stop()
             self._play_path = None
@@ -794,15 +817,66 @@ class MainWindow(QMainWindow):
         self._save_timer.start()
         self.work.refresh(typing=True)
 
+    def merge_speakers(self, i: int, into: int) -> None:
+        """Die KI hat eine Person für zwei gehalten: Sprecher i geht in Sprecher into auf."""
+        tr = self.transcript
+        n = self._num_speakers()
+        if not tr or self.busy or i == into or not (0 <= i < n and 0 <= into < n):
+            return
+        self.stop_sample()
+        samples = [list(x) for x in self.entry.samples] if self.entry else []
+        samples += [[] for _ in range(n - len(samples))]
+        before = tr.to_dict()
+        new = tr.merge_speakers(i, into)
+        self.merges.append((before, samples, new, (i, into)))
+        if self.entry:
+            merged: list[list] = [[] for _ in range(n - 1)]
+            for k in [into] + [k for k in range(n) if k != into]:    # die Proben von `into` zuerst
+                merged[new[k]] += samples[k]
+            self.entry.samples = merged
+        self.sample_idx = {new[k]: v for k, v in self.sample_idx.items() if k not in (i, into)}
+        self._speakers_changed()
+        self.toast(f"Zusammengeführt als {tr.speaker_name(new[into])}")
+
+    def undo_merge(self) -> None:
+        """Letztes Zusammenführen zurücknehmen. Namen, die danach vergeben wurden, bleiben bei den anderen."""
+        tr = self.transcript
+        if not tr or self.busy or not self.merges:
+            return
+        self.stop_sample()
+        before, samples, new, pair = self.merges.pop()
+        old = Transcript.from_dict(before)
+        names = old.speaker_names + [""] * (len(new) - len(old.speaker_names))
+        auto = {k for k in old.auto_names if k in pair}
+        for k in range(len(new)):
+            if k not in pair:
+                names[k] = tr.speaker_names[new[k]]
+                if new[k] in tr.auto_names:
+                    auto.add(k)
+        tr.speaker_names, tr.auto_names = names, sorted(auto)
+        for s, o in zip(tr.segments, old.segments):
+            s.speaker = o.speaker
+        if self.entry:
+            self.entry.samples = samples
+        self.sample_idx = {}
+        self._speakers_changed()
+        self.toast("Zusammenführen rückgängig gemacht")
+
+    def _speakers_changed(self) -> None:
+        self._save_timer.stop()
+        self._save_entry()
+        self.speaker_version += 1
+        self.work.refresh()
+
     def set_panel(self, open_: bool) -> None:
         self.panel_open = open_
         if not open_:
-            self._stop_playback()
+            self.stop_sample()
         self.work.refresh()
 
     def set_seg(self, key: str) -> None:
         if key != "tr":
-            self._stop_playback()
+            self.stop_sample()
         self.seg = key
         self.work.refresh()
 
@@ -818,8 +892,8 @@ class MainWindow(QMainWindow):
             return "", "", ""
         if self.summary_md and self.entry and self.entry.summary_names and \
                 self.entry.summary_names != self._names():
-            return ("names", "Die Sprechernamen wurden geändert. Fasse neu zusammen, damit die Namen in der "
-                             "Zusammenfassung stehen.", "Neu zusammenfassen")
+            return ("names", "Die Sprecher wurden geändert. Fasse neu zusammen, damit sie auch in der "
+                             "Zusammenfassung stimmen.", "Neu zusammenfassen")
         auto = [tr.speaker_names[i] for i in tr.auto_names if i < len(tr.speaker_names)]
         if auto:
             n = self._num_speakers()
@@ -829,8 +903,9 @@ class MainWindow(QMainWindow):
             return ("auto", f"Die KI hat Namen aus dem Gespräch erkannt: {', '.join(auto)}.{rest} "
                             "Stimmt etwas nicht, ändere es in den Sprecherkarten.", "Namen prüfen")
         if not any(n.strip() for n in tr.speaker_names):
-            return ("speakers", f"Es wurden {self._num_speakers()} Sprecher erkannt. Vergib Namen, dann stehen sie "
-                                "auch in der Zusammenfassung.", "Namen vergeben")
+            n = self._num_speakers()
+            return ("speakers", f"Es {'wurde' if n == 1 else 'wurden'} {n} Sprecher erkannt. Vergib Namen, dann "
+                                "stehen sie auch in der Zusammenfassung.", "Namen vergeben")
         return "", "", ""
 
     # ============================================================ Texte

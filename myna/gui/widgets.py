@@ -108,6 +108,29 @@ class SegBar(QFrame):
         return ""
 
 
+class ElideLabel(QLabel):
+    """Einzeiliger Text, der bei Platzmangel mit „…“ endet, statt das Fenster breiter zu machen."""
+
+    def __init__(self):
+        super().__init__()
+        self.setTextFormat(Qt.PlainText)
+        self.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        self._full = ""
+
+    def set_full_text(self, text: str) -> None:
+        self._full = text
+        self.setToolTip(text)
+        self._fit()
+
+    def _fit(self) -> None:
+        self.ensurePolished()       # sonst rechnet Qt mit der Schrift ohne Stylesheet
+        self.setText(elide(self._full, self, self.width()))
+
+    def resizeEvent(self, e) -> None:  # noqa: N802
+        super().resizeEvent(e)
+        self._fit()
+
+
 class Toast(QLabel):
     """Kurze Meldung unten in der Mitte des Fensters."""
 
@@ -121,13 +144,14 @@ class Toast(QLabel):
         self._timer.timeout.connect(self.hide)
         self.setAccessibleName("Meldung")
 
-    def show_text(self, text: str, ms: int = 3200) -> None:
+    def show_text(self, text: str, ms: int = 3200, bottom: int = 0) -> None:
+        """bottom: so viele Pixel am unteren Rand frei lassen (Abspielleiste)."""
         self.setText("✓  " + text if not text.startswith(("⚠", "✓")) else text)
         p = self.parentWidget()
         w = min(560, int(p.width() * 0.8))
         self.setFixedWidth(w)
         self.adjustSize()
-        self.move((p.width() - self.width()) // 2, p.height() - self.height() - 24)
+        self.move((p.width() - self.width()) // 2, p.height() - self.height() - 24 - bottom)
         self.raise_()
         self.show()
         self._timer.start(ms)

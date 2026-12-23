@@ -68,9 +68,11 @@ class Entry:
 
     @property
     def num_speakers(self) -> int:
+        """Anzahl der Personen: Sprecher mit gleichem Namen zählen als eine."""
         tr = self.transcript or {}
+        names = tr.get("speaker_names", [])
         spk = {s[3] for s in tr.get("segments", []) if s[3] is not None}
-        return len(spk)
+        return len({(names[i].strip().lower() if i < len(names) else "") or i for i in spk})
 
     def plain_text(self) -> str:
         tr = self.transcript or {}

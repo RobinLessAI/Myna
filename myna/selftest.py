@@ -119,6 +119,14 @@ def run(out_file: str = "selbsttest.txt") -> bool:
         assert out.suffix == ".m4a", out
         return f"{out.stat().st_size} Bytes"
 
+    def listen():
+        """Lesen wie beim Anhören im Archiv, samt Sprung – ohne Lautsprecher (gibt es auf Build-Servern nicht)."""
+        from . import player
+        src = next(p for p in (tmp / "aufnahme.m4a", wav) if p.exists())
+        sec = [sum(len(b) for b in player.decode(src, start)) / player.RATE for start in (0.0, 0.5)]
+        assert sec[0] > 0.9 and abs(sec[0] - sec[1] - 0.5) < 0.05, sec
+        return f"{src.suffix[1:]}: {sec[0]:.2f} s, ab 0,5 s noch {sec[1]:.2f} s"
+
     def speakers():
         import os
 
@@ -164,6 +172,7 @@ def run(out_file: str = "selbsttest.txt") -> bool:
     check("Mikrofon-Freigabe", mic_permission)
     check("Echo-Unterdrückung", aec)
     check("Aufnahme komprimieren (M4A)", m4a)
+    check("Aufnahme anhören", listen)
     check("Sprach-Erkennung (VAD/onnxruntime)", vad)
     check("Sprechererkennung", speakers)
     check("Transkriptions-Laufzeit", ct2)

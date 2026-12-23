@@ -102,10 +102,14 @@ Nach der Transkription erkennt Myna, wer wann spricht, und zeigt für jede Perso
 1. Klicke auf ▶, um einen **echten Ausschnitt** dieser Person zu hören.
    Mit **„Andere Stimmprobe“** hörst du eine weitere Stelle.
 2. Trage den **Namen** ein. Im Transkript steht sofort der Name statt „Sprecher 1“.
-3. Hat Myna eine Person versehentlich doppelt erkannt, gib beiden Karten **denselben Namen** –
-   sie werden zusammengeführt.
+3. Hat Myna eine Person versehentlich doppelt erkannt, klicke auf einer der beiden Karten auf
+   **„Zusammenführen mit …“** und wähle die andere aus. Aus zwei Karten wird eine, und das
+   Transkript stimmt sofort. Das geht beliebig oft nacheinander. Mit **„Rückgängig“** (oben rechts)
+   nimmst du es zurück, solange der Eintrag geöffnet ist.
 4. Wurde die Zusammenfassung schon vorher erstellt, erscheint ein Hinweis
-   **„Neu zusammenfassen“**, damit die Namen auch dort stehen.
+   **„Neu zusammenfassen“**, damit die Sprecher auch dort stimmen.
+
+Die Karten findest du auch später: Eintrag im **Archiv** öffnen → **„Sprecher bearbeiten“**.
 
 ### Meetings direkt aufnehmen
 
@@ -174,6 +178,13 @@ Stimmproben und Zusammenfassung. Du kannst nach Namen und nach Wörtern im Trans
 suchen, sortieren, Einträge umbenennen (Stift) und löschen (Papierkorb).
 Beim Löschen wird eine Aufnahme aus Myna mit gelöscht. Selbst gewählte Dateien bleiben
 immer, wo sie sind.
+
+**Aufnahme anhören:** Klicke links neben dem Namen auf ▶. Unten erscheint eine Abspielleiste, mit
+der du anhältst und an jede Stelle springst (klicken, ziehen oder mit den Pfeiltasten 5 Sekunden
+vor und zurück). Die Aufnahme läuft weiter, während du in Myna etwas anderes ansiehst. Im
+geöffneten Eintrag gibt es dafür den Knopf **„Anhören“** über dem Transkript; die Zeiten in der
+Leiste passen zu den Zeitstempeln. Startest du eine neue Aufnahme, endet die Wiedergabe, damit sie
+nicht mit aufgenommen wird.
 
 ### Speichern
 
@@ -248,7 +259,7 @@ Mac: Prüfe die Berechtigung für Systemaudio (siehe oben).
 
 **Die Sprecher wurden nicht richtig erkannt.**
 Gib beim nächsten Mal unter „Sprecher erkennen“ die genaue Anzahl der Personen an.
-Doppelt erkannte Personen führst du zusammen, indem du beiden denselben Namen gibst.
+Doppelt erkannte Personen führst du auf den Sprecherkarten mit **„Zusammenführen mit …“** zusammen.
 Sprechen mehrere gleichzeitig oder ist die Aufnahme sehr leise, wird die Erkennung ungenauer.
 
 **Werden meine Daten irgendwohin geschickt?**

@@ -1,4 +1,4 @@
-"""Archiv: Liste aller Aufnahmen mit Suche, Sortierung, Umbenennen und Löschen."""
+"""Archiv: Liste aller Aufnahmen mit Anhören, Suche, Sortierung, Umbenennen und Löschen."""
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
@@ -30,13 +30,16 @@ class Row(QFrame):
         lay = QHBoxLayout(self)
         lay.setContentsMargins(14, 12, 10, 12)
         lay.setSpacing(14)
-        bg, fg = TPL_COLORS.get(e.summary_template, ("#f3f4f6", theme.TEXT_2))
-        ic = QLabel()
-        ic.setPixmap(icons.pixmap("wave", fg, 20, 2.0))
-        ic.setFixedSize(40, 40)
-        ic.setAlignment(Qt.AlignCenter)
-        ic.setStyleSheet(f"background:{bg}; border-radius:11px;")
-        lay.addWidget(ic, 0, Qt.AlignTop)
+        bg, self._fg = TPL_COLORS.get(e.summary_template, ("#f3f4f6", theme.TEXT_2))
+        self.play = QPushButton()
+        self.play.setFixedSize(40, 40)
+        self.play.setCursor(Qt.PointingHandCursor)
+        self.play.setStyleSheet(f"QPushButton {{ background:{bg}; border:none; border-radius:20px; }}"
+                                f"QPushButton:hover {{ border:2px solid {self._fg}; }}")
+        self.play.clicked.connect(lambda: view.ctrl.player_bar.toggle(e))
+        self.play.setEnabled(not view.ctrl.recording)
+        self.update_play()
+        lay.addWidget(self.play, 0, Qt.AlignTop)
 
         if renaming:
             self.edit = QLineEdit(view.rename_text or e.name)
@@ -89,6 +92,12 @@ class Row(QFrame):
             b.setEnabled(not busy)
             lay.addWidget(b, 0, Qt.AlignVCenter)
 
+    def update_play(self) -> None:
+        on = self.view.ctrl.player_bar.is_playing(self.e.id)
+        self.play.setIcon(icons.icon("pause" if on else "play", self._fg, 18))
+        self.play.setToolTip("Anhalten" if on else "Aufnahme anhören")
+        self.play.setAccessibleName(f"„{self.e.name}“ {'anhalten' if on else 'anhören'}")
+
     def _commit(self) -> None:
         self.view.commit_rename(self.e, self.edit.text())
 
@@ -130,6 +139,7 @@ class ArchiveView(QWidget):
         self.ctrl = ctrl
         self.renaming: str | None = None
         self.rename_text = ""
+        self.rows: list[Row] = []
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
         root.setSpacing(0)
@@ -218,6 +228,7 @@ class ArchiveView(QWidget):
         else:
             self.sub.setText(f"{total} Aufnahme{'n' if total != 1 else ''} · gespeichert in Dokumente › Myna")
         clear_layout(self.list)
+        self.rows = []
         if not es:
             box = card()
             bl = QVBoxLayout(box)
@@ -231,7 +242,13 @@ class ArchiveView(QWidget):
             return
         open_id = self.ctrl.entry.id if self.ctrl.entry else None
         for e in es:
-            self.list.addWidget(Row(self, e, q, e.id == open_id, e.id == self.renaming))
+            row = Row(self, e, q, e.id == open_id, e.id == self.renaming)
+            self.rows.append(row)
+            self.list.addWidget(row)
+
+    def update_play(self) -> None:
+        for row in self.rows:
+            row.update_play()
 
     def start_rename(self, e: archive.Entry) -> None:
         self.renaming, self.rename_text = e.id, e.name

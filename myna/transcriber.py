@@ -34,6 +34,33 @@ class Transcript:
     def has_speakers(self) -> bool:
         return any(s.speaker is not None for s in self.segments)
 
+    @property
+    def num_speakers(self) -> int:
+        labels = [s.speaker for s in self.segments if s.speaker is not None]
+        return max(labels) + 1 if labels else 0
+
+    def merge_speakers(self, i: int, into: int) -> list[int]:
+        """Sprecher `i` geht in Sprecher `into` auf (die KI hat eine Person für zwei gehalten).
+
+        Es gilt der Name von `into`; hat er keinen, der von `i`. Die Sprecher dahinter rücken auf.
+        Gibt für jede alte Sprechernummer die neue zurück.
+        """
+        n = self.num_speakers
+        names = [self.speaker_names[k] if k < len(self.speaker_names) else "" for k in range(n)]
+        named = into if names[into].strip() else i
+        keep, gone = sorted((i, into))
+        new = [keep if k == gone else k - (k > gone) for k in range(n)]
+        auto = {new[k] for k in self.auto_names if k < n and k not in (i, into)}
+        if named in self.auto_names:
+            auto.add(keep)
+        names[keep] = names[named]
+        del names[gone]
+        self.speaker_names, self.auto_names = names, sorted(auto)
+        for s in self.segments:
+            if s.speaker is not None:
+                s.speaker = new[s.speaker]
+        return new
+
     def speaker_name(self, idx: int | None) -> str:
         if idx is None:
             return ""

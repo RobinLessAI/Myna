@@ -4,12 +4,12 @@ Lokale Transkription mit Sprechererkennung und Zusammenfassung nach Vorlagen, ko
 Für Windows, macOS (Apple-Chip und Intel) und Linux.
 
 - **Transkription:** [faster-whisper](https://github.com/SYSTRAN/faster-whisper) (Whisper large-v3-turbo / small)
-- **Sprechererkennung:** WeSpeaker ResNet34 über ONNX Runtime, Stimmproben zum Benennen
+- **Sprechererkennung:** WeSpeaker ResNet34 über ONNX Runtime, Stimmproben zum Benennen, doppelt erkannte Personen zusammenführen
 - **Zusammenfassung:** [llama.cpp](https://github.com/ggml-org/llama.cpp) mit Qwen3-Modellen (Apache 2.0)
 - **Oberfläche:** Qt for Python (PySide6)
 - **Aufnahme:** Mikrofon + Computer-Ton (Windows: WASAPI-Loopback, Mac: ScreenCaptureKit-Hilfsprogramm,
   Linux: PulseAudio/PipeWire-Monitor), mit Echo-Unterdrückung (WebRTC AEC3)
-- **Archiv**, **freier Prompt** und **Chatbot** (Fragen an das Transkript, lokal)
+- **Archiv** mit Anhören der ganzen Aufnahme, **freier Prompt** und **Chatbot** (Fragen an das Transkript, lokal)
 - **Export:** Word, PDF, Markdown, Text
 
 Die Anleitung für Nutzer steht in [docs/ANLEITUNG.md](docs/ANLEITUNG.md).
@@ -122,7 +122,7 @@ dist/Myna/Myna --selbsttest && cat selbsttest.txt
 | `myna/summarizer.py` | Zusammenfassung nach Vorlage/freiem Prompt und Chatbot, mit Aufteilung langer Transkripte |
 | `myna/archive.py` | Archiv: Einträge speichern, suchen, umbenennen, löschen |
 | `myna/recorder.py` | Aufnahme Mikrofon + Computer-Ton, Echo-Unterdrückung, Komprimierung (M4A) |
-| `myna/player.py` | Abspielen der Stimmproben |
+| `myna/player.py` | Abspielen von Aufnahmen und Stimmproben (soundcard + PyAV) |
 | `myna/templates.py` | Vorlagen laden/speichern |
 | `myna/exporter.py` | Export als Word/PDF/Markdown/Text |
 | `myna/gui/` | Oberfläche (Seitenleiste, Arbeitsbereich, Archiv, Aufnehmen, Chatbot, Vorlagen, Einstellungen) |
